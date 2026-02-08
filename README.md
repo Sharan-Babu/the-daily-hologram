@@ -13,10 +13,12 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 ### 1) AI news edition generation
 - Fetches 5 current stories with category, title, summary, and source link.
 - Uses structured JSON output for stable rendering.
+- Initial loading is unblocked as soon as news is ready (crossword is non-blocking).
 
 ### 2) AI image generation
 - Generates one newspaper-style image per story.
 - Images are loaded lazily after text appears.
+- Image requests are deduped to avoid duplicate dev-mode calls.
 
 ### 3) Crossword generation (latest architecture)
 - Gemini is used only to generate `answer + clue` entry candidates.
@@ -38,7 +40,10 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 
 ### 6) Live voice companion
 - Uses Gemini Live API for real-time audio conversation.
-- Receives current article context for relevant discussion.
+- Session is initialized with current edition article context.
+- Google Search tool is enabled in Live config.
+- Article text can be selected in-page and is injected as per-turn context during speech,
+  so users can "point to" text and ask follow-up questions naturally.
 
 ## Tech Stack
 
@@ -72,11 +77,12 @@ Models currently used:
 
 ## Runtime Flow
 
-1. App bootstrap loads one shared edition request (news + crossword) to avoid dev-mode duplicate request races.
-2. News is rendered.
-3. Crossword is rendered from the same edition dataset.
+1. App bootstrap loads a shared news request (deduped for Strict Mode).
+2. News is rendered immediately.
+3. Crossword is generated in the background and rendered when ready.
 4. Article images are loaded in the background with request deduping.
-5. User can flip pages and optionally talk to the Live companion.
+5. User can select text in article pages; selected text is stored as conversation focus.
+6. Live companion streams mic audio and receives model audio, with selected-text focus injected per speech turn.
 
 ## Setup
 
@@ -114,4 +120,5 @@ npm run preview
 ## Notes
 
 - In React Strict Mode, effects can run twice in development. The app includes request lifecycle guards and shared promises to prevent stale-overwrite bugs.
+- Initial news fetch includes a timeout guard to prevent indefinite loading.
 - Crossword relevance depends on current story vocabulary quality; local grid construction is deterministic over provided entry candidates.
