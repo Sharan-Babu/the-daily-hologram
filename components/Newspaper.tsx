@@ -5,11 +5,12 @@ import { CrosswordPage } from './CrosswordPage';
 interface NewspaperProps {
   articles: Article[];
   crosswordData: CrosswordData | null;
+  onArticleSelectionChange?: (text: string) => void;
 }
 
-const MIN_PAGE_SCALE = 0.62;
+const DEFAULT_MIN_PAGE_SCALE = 0.62;
 
-const usePageFit = (fitKey: string) => {
+const usePageFit = (fitKey: string, minScale: number = DEFAULT_MIN_PAGE_SCALE) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -32,7 +33,7 @@ const usePageFit = (fitKey: string) => {
       const availableHeight = containerEl.clientHeight;
       const contentHeight = contentEl.scrollHeight;
       const nextScale = contentHeight > availableHeight
-        ? Math.max(MIN_PAGE_SCALE, availableHeight / contentHeight)
+        ? Math.max(minScale, availableHeight / contentHeight)
         : 1;
 
       setScale((prev) => (Math.abs(prev - nextScale) > 0.01 ? nextScale : prev));
@@ -51,7 +52,7 @@ const usePageFit = (fitKey: string) => {
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [fitKey]);
+  }, [fitKey, minScale]);
 
   const fitStyle = scale < 0.999
     ? ({
@@ -64,7 +65,7 @@ const usePageFit = (fitKey: string) => {
   return { containerRef, contentRef, fitStyle };
 };
 
-export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData }) => {
+export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, onArticleSelectionChange }) => {
   const [currentPage, setCurrentPage] = useState(0);
 
   // Pagination Logic
@@ -96,7 +97,7 @@ export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData })
         Click page corners to flip
       </div>
 
-      <div className="relative w-[800px] h-[600px] perspective-1500 group select-none">
+      <div className="relative w-[800px] h-[600px] perspective-1500 group">
         
         {/* Helper Navigation Zones - Restricted to edges to allow content interaction */}
         {/* Left Click Zone (Previous) */}
@@ -122,6 +123,7 @@ export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData })
                 articles={articles}
                 crosswordData={crosswordData}
                 totalSheets={totalSheets}
+                onArticleSelectionChange={onArticleSelectionChange}
             />
         ))}
 
@@ -136,9 +138,10 @@ interface SheetProps {
     articles: Article[];
     crosswordData: CrosswordData | null;
     totalSheets: number;
+    onArticleSelectionChange?: (text: string) => void;
 }
 
-const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordData, totalSheets }) => {
+const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordData, totalSheets, onArticleSelectionChange }) => {
     const isFlipped = index < currentPage;
     
     // Z-Index calculations
@@ -166,7 +169,13 @@ const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordDa
         // Articles start at index 2
         const artIndex = pageIndex - 2;
         if (artIndex >= 0 && artIndex < articles.length) {
-            return <ArticlePage article={articles[artIndex]} pageNum={pageIndex + 1} />;
+            return (
+                <ArticlePage
+                    article={articles[artIndex]}
+                    pageNum={pageIndex + 1}
+                    onTextSelection={onArticleSelectionChange}
+                />
+            );
         }
         
         // Crossword is after last article
@@ -226,10 +235,14 @@ const CoverPage = () => (
             <div className="w-32 h-1 bg-stone-900 mb-2"></div>
             <p className="text-xl font-serif text-stone-700">"News from the Future, Today"</p>
         </div>
-        <div className="w-full border-t-2 border-stone-800 pt-4 flex justify-between font-bold font-sans text-stone-800 text-sm">
-            <span>VOL. CCIX</span>
-            <span>$1.50</span>
-            <span className="uppercase">{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span>
+        <div className="w-full border-t-2 border-stone-800 pt-3 text-stone-800">
+            <div className="uppercase font-sans text-[11px] tracking-widest mb-2">
+                {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+            </div>
+            <div className="grid grid-cols-2 gap-4 text-sm font-bold font-sans">
+                <span className="text-left">VOL. CCIX</span>
+                <span className="text-right">$1.50</span>
+            </div>
         </div>
     </div>
 );
@@ -270,20 +283,69 @@ const IntroPage: React.FC<{articles: Article[]}> = ({ articles }) => {
     );
 };
 
-const ArticlePage: React.FC<{ article: Article, pageNum: number }> = ({ article, pageNum }) => {
-    const wordCount = article.summary.trim().split(/\s+/).filter(Boolean).length;
-    const useTwoColumns = wordCount > 85;
-    const compact = wordCount > 110 || article.title.length > 95;
-    const imageHeightClass = compact ? 'h-28' : useTwoColumns ? 'h-32' : 'h-36';
+const ArticlePage: React.FC<{ article: Article, pageNum: number, onTextSelection?: (text: string) => void }> = ({ article, pageNum, onTextSelection }) => {
+    const paragraphs = useMemo(
+        () => article.summary.split('\n').map((paragraph) => paragraph.trim()).filter(Boolean),
+        [article.summary]
+    );
+    const wordCount = useMemo(
+        () => paragraphs.join(' ').split(/\s+/).filter(Boolean).length,
+        [paragraphs]
+    );
+    const useTwoColumns = wordCount > 70;
+    const compact = wordCount > 95 || article.title.length > 85;
+    const veryLong = wordCount > 140 || article.title.length > 110;
+    const imageFrameWidthClass = veryLong ? 'w-[88%]' : compact ? 'w-[90%]' : 'w-[92%]';
+    const articleMinScale = veryLong ? 0.24 : useTwoColumns ? 0.28 : 0.34;
+    const selectionScopeRef = useRef<HTMLDivElement>(null);
     const fitKey = useMemo(
         () => `${article.title}|${article.summary}|${article.imageUrl || ''}|${article.isLoadingImage ? '1' : '0'}`,
         [article]
     );
-    const { containerRef, contentRef, fitStyle } = usePageFit(fitKey);
+    const { containerRef, contentRef, fitStyle } = usePageFit(fitKey, articleMinScale);
+
+    const emitSelection = () => {
+        if (!onTextSelection) return;
+        const selection = window.getSelection();
+        const scope = selectionScopeRef.current;
+        if (!selection || !scope || selection.rangeCount === 0) {
+            onTextSelection('');
+            return;
+        }
+
+        const anchorNode = selection.anchorNode;
+        const focusNode = selection.focusNode;
+        const isInsideScope =
+            !!anchorNode &&
+            !!focusNode &&
+            scope.contains(anchorNode) &&
+            scope.contains(focusNode);
+
+        if (!isInsideScope) {
+            onTextSelection('');
+            return;
+        }
+
+        const text = selection.toString().replace(/\s+/g, ' ').trim().slice(0, 220);
+        onTextSelection(text);
+    };
 
     return (
-        <div ref={containerRef} className="p-5 h-full overflow-hidden">
-            <div ref={contentRef} style={fitStyle}>
+        <div
+            ref={containerRef}
+            className="p-5 h-full overflow-hidden select-text"
+            onMouseUp={emitSelection}
+            onKeyUp={emitSelection}
+            onTouchEnd={emitSelection}
+        >
+            <div
+                ref={(node) => {
+                    contentRef.current = node;
+                    selectionScopeRef.current = node;
+                }}
+                style={fitStyle}
+                className={veryLong ? 'space-y-1' : undefined}
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between mb-2 border-b border-stone-300 pb-1">
                     <span className="text-[10px] font-bold bg-stone-800 text-white px-2 py-0.5 uppercase">{article.category}</span>
@@ -291,14 +353,14 @@ const ArticlePage: React.FC<{ article: Article, pageNum: number }> = ({ article,
                 </div>
 
                 {/* Headline */}
-                <h2 className={`font-serif font-black leading-tight mb-2 text-stone-900 break-words ${compact ? 'text-xl' : 'text-2xl'}`}>
+                <h2 className={`font-serif font-black leading-tight mb-2 text-stone-900 break-words ${veryLong ? 'text-lg' : compact ? 'text-xl' : 'text-[22px]'}`}>
                     {article.title}
                 </h2>
 
                 {/* Image */}
-                <div className={`w-full ${imageHeightClass} mb-3 bg-stone-200 overflow-hidden relative border border-stone-300 shadow-inner grayscale contrast-125 sepia-[.3]`}>
+                <div className={`mx-auto ${imageFrameWidthClass} aspect-[16/9] mb-3 bg-stone-200 overflow-hidden relative border border-stone-300 shadow-inner grayscale contrast-125 sepia-[.3]`}>
                     {article.imageUrl ? (
-                        <img src={article.imageUrl} alt={article.title} className="w-full h-full object-cover block" />
+                        <img src={article.imageUrl} alt={article.title} className="w-full h-full object-contain object-center block" />
                     ) : (
                         <div className="w-full h-full flex items-center justify-center text-stone-400 flex-col gap-2">
                             {article.isLoadingImage ? (
@@ -314,25 +376,44 @@ const ArticlePage: React.FC<{ article: Article, pageNum: number }> = ({ article,
                 </div>
 
                 {/* Body Text */}
-                <div
-                    className={`font-serif text-stone-800 text-justify break-words ${
-                        compact ? 'text-[11px] leading-[1.35]' : 'text-[12px] leading-[1.45]'
-                    } ${useTwoColumns ? 'columns-2 [column-gap:14px]' : ''}`}
-                >
-                    {article.summary.split('\n').map((paragraph, idx) => {
-                        if (!paragraph.trim()) return null;
-                        const paragraphClass = useTwoColumns
-                            ? 'mb-2'
-                            : idx === 0
-                                ? 'first-letter:text-3xl first-letter:font-black first-letter:float-left first-letter:mr-1 first-letter:mt-[-2px] mb-3'
-                                : 'mb-3 indent-4';
-                        return (
-                            <p key={idx} className={paragraphClass}>
+                {useTwoColumns ? (
+                    <div
+                        className={`font-serif text-stone-800 text-justify break-words ${
+                            veryLong ? 'text-[10px] leading-[1.24]' : compact ? 'text-[11px] leading-[1.3]' : 'text-[12px] leading-[1.36]'
+                        }`}
+                        style={{
+                            columnCount: 2,
+                            columnGap: '0.95rem',
+                            columnFill: 'balance',
+                        }}
+                    >
+                        {paragraphs.map((paragraph, idx) => (
+                            <p
+                                key={idx}
+                                className="mb-2"
+                            >
                                 {paragraph}
                             </p>
-                        );
-                    })}
-                </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div
+                        className={`font-serif text-stone-800 text-justify break-words ${
+                            veryLong ? 'text-[10px] leading-[1.28]' : compact ? 'text-[11px] leading-[1.35]' : 'text-[12px] leading-[1.45]'
+                        }`}
+                    >
+                        {paragraphs.map((paragraph, idx) => (
+                            <p
+                                key={idx}
+                                className={idx === 0
+                                    ? 'first-letter:text-3xl first-letter:font-black first-letter:float-left first-letter:mr-1 first-letter:mt-[-2px] mb-3'
+                                    : 'mb-3 indent-4'}
+                            >
+                                {paragraph}
+                            </p>
+                        ))}
+                    </div>
+                )}
 
                 {article.sourceUrl && (
                     <p className="mt-2 text-[10px]">

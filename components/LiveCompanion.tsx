@@ -4,9 +4,10 @@ import { Article } from '../types';
 
 interface LiveCompanionProps {
   articles: Article[];
+  selectedText?: string;
 }
 
-export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles }) => {
+export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles, selectedText = '' }) => {
   const [status, setStatus] = useState<string>('disconnected');
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const clientRef = useRef<LiveClient | null>(null);
@@ -21,11 +22,15 @@ export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles }) => {
     };
   }, []);
 
+  useEffect(() => {
+    clientRef.current?.setSelectedText(selectedText);
+  }, [selectedText]);
+
   const toggleConnection = () => {
     if (status === 'connected' || status === 'connecting') {
       clientRef.current?.disconnect();
     } else {
-      clientRef.current?.connect(articles);
+      clientRef.current?.connect(articles, selectedText);
     }
   };
 
@@ -38,6 +43,12 @@ export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles }) => {
          <div className="bg-stone-900 text-white text-xs px-3 py-1 rounded-lg shadow-lg mb-2 max-w-[200px] animate-fade-in">
            Tap the mic to disconnect. I'm ready to chat about the news!
          </div>
+      )}
+
+      {!!selectedText && (
+        <div className="bg-stone-700/90 text-stone-100 text-[10px] px-2 py-1 rounded max-w-[220px] line-clamp-2">
+          Focus: "{selectedText}"
+        </div>
       )}
       
       <button

@@ -1,10 +1,12 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Modality, Type } from "@google/genai";
 import { Article, CrosswordData } from "../types";
 
 // Initialize Gemini Client
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 const GRID_SIZE = 5;
+const CROSSWORD_LLM_TIMEOUT_MS = 20000;
+const CROSSWORD_TOTAL_TIMEOUT_MS = 26000;
 
 const FALLBACK_CROSSWORD: CrosswordData = {
   grid: ["SPACE", "T#R#O", "AREAS", "R#A#S", "TESTS"],
@@ -311,6 +313,19 @@ const extractPairsFromArticles = (articles: Article[]): WordHintPair[] => {
   return sanitizePairs(pairs).slice(0, 20);
 };
 
+const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+    });
+
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
+
 const generateWordHintPairs = async (articles: Article[]): Promise<WordHintPair[]> => {
   const context = articles
     .slice(0, 5)
@@ -437,9 +452,19 @@ export const fetchNews = async (): Promise<Article[]> => {
  */
 export const generateArticleImage = async (article: Article): Promise<string | null> => {
   try {
-    const prompt = `Create a newspaper-style editorial illustration for an article titled "${article.title}".
-    The article is about: ${article.summary}.
-    Style: Digital art, slightly vintage, highly detailed, suitable for a prestigious newspaper.`;
+    const prompt = `Create a single editorial cover illustration for this news story.
+Title: "${article.title}"
+Summary: ${article.summary}
+
+Visual direction:
+- One clear central subject that represents the story.
+- Stylized vintage newspaper illustration / print-like texture.
+- Cinematic composition, bold shapes, high contrast.
+- No over-detailed scene clutter.
+
+Hard constraints:
+- Do NOT include any text, letters, words, logos, captions, signs, or watermarks in the image.
+- Focus on imagery only.`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash-image",
@@ -447,7 +472,10 @@ export const generateArticleImage = async (article: Article): Promise<string | n
         parts: [{ text: prompt }],
       },
       config: {
-        // No aspect ratio config needed for nano banana defaults, but we expect 1:1 usually.
+        responseModalities: [Modality.IMAGE],
+        imageConfig: {
+          aspectRatio: "16:9",
+        },
       },
     });
 
@@ -472,20 +500,33 @@ export const generateArticleImage = async (article: Article): Promise<string | n
  * LLM generates only entry candidates; grid alignment is done in local code.
  */
 export const generateCrossword = async (articles: Article[]): Promise<CrosswordData> => {
+  const run = async (): Promise<CrosswordData> => {
+    try {
+      const llmPairs = await withTimeout(
+        generateWordHintPairs(articles),
+        CROSSWORD_LLM_TIMEOUT_MS,
+        "Crossword word/clue generation"
+      );
+      const crossword = buildCrosswordFromPairs(llmPairs);
+      if (crossword) return crossword;
+
+      console.warn("Crossword alignment failed for LLM pairs. Trying article-derived pairs.");
+    } catch (error) {
+      console.warn("Crossword word/clue generation failed. Falling back to local extraction.", error);
+    }
+
+    const localPairs = extractPairsFromArticles(articles);
+    const localCrossword = buildCrosswordFromPairs(localPairs);
+    if (localCrossword) return localCrossword;
+
+    console.error("Crossword fallback alignment failed. Using static fallback crossword.");
+    return FALLBACK_CROSSWORD;
+  };
+
   try {
-    const llmPairs = await generateWordHintPairs(articles);
-    const crossword = buildCrosswordFromPairs(llmPairs);
-    if (crossword) return crossword;
-
-    console.warn("Crossword alignment failed for LLM pairs. Trying article-derived pairs.");
+    return await withTimeout(run(), CROSSWORD_TOTAL_TIMEOUT_MS, "Crossword generation");
   } catch (error) {
-    console.warn("Crossword word/clue generation failed. Falling back to local extraction.", error);
+    console.error("Crossword generation timed out unexpectedly. Using static fallback crossword.", error);
+    return FALLBACK_CROSSWORD;
   }
-
-  const localPairs = extractPairsFromArticles(articles);
-  const localCrossword = buildCrosswordFromPairs(localPairs);
-  if (localCrossword) return localCrossword;
-
-  console.error("Crossword fallback alignment failed. Using static fallback crossword.");
-  return FALLBACK_CROSSWORD;
 };

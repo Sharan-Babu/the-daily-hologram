@@ -1,4 +1,4 @@
-import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { GoogleGenAI, LiveServerMessage, Modality, Session } from "@google/genai";
 import { Article } from "../types";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -14,12 +14,6 @@ let stream: MediaStream | null = null;
 let processor: ScriptProcessorNode | null = null;
 let sourceInput: MediaStreamAudioSourceNode | null = null;
 let nextStartTime = 0;
-
-// Type definition for the session object (simplified)
-interface LiveSession {
-  sendRealtimeInput: (input: { media: { mimeType: string; data: string } }) => void;
-  close: () => void;
-}
 
 // Helpers for encoding/decoding
 function base64ToUint8Array(base64: string): Uint8Array {
@@ -67,18 +61,42 @@ async function decodeAudioData(
 }
 
 export class LiveClient {
-  private session: Promise<LiveSession> | null = null;
+  private session: Promise<Session> | null = null;
   private onStatusChange: (status: string) => void;
   private onAudioLevel: (level: number) => void;
+  private selectedText = "";
+  private isSpeechActive = false;
+  private silenceFrames = 0;
+  private readonly speechThreshold = 0.012;
+  private readonly silenceFramesToEnd = 6;
 
   constructor(statusCallback: (s: string) => void, audioLevelCallback: (l: number) => void) {
     this.onStatusChange = statusCallback;
     this.onAudioLevel = audioLevelCallback;
   }
 
-  async connect(articles: Article[]) {
+  setSelectedText(text: string) {
+    this.selectedText = text.replace(/\s+/g, " ").trim().slice(0, 220);
+  }
+
+  private buildSelectedTextTurnContext() {
+    if (!this.selectedText) return null;
+    return `Selected text for this turn: "${this.selectedText}". Use it as high-priority context while answering the user's spoken question.`;
+  }
+
+  private pushSelectedTextTurnContext() {
+    const turnContext = this.buildSelectedTextTurnContext();
+    if (!turnContext || !this.session) return;
+
+    this.session.then((s) => {
+      s.sendRealtimeInput({ text: turnContext });
+    });
+  }
+
+  async connect(articles: Article[], selectedText = "") {
     try {
       this.onStatusChange("connecting");
+      this.setSelectedText(selectedText);
 
       // Initialize Audio Contexts
       inputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
@@ -95,6 +113,8 @@ export class LiveClient {
       Here are the articles in the current edition:
       ${contextString}
       
+      During conversation, the client may send extra per-turn text context in the form "Selected text for this turn: ...".
+      Treat that selected text as high-priority user focus for the current question, and blend it with live web search findings when useful.
       Engage the user in conversation about these topics. Be brief, insightful, and conversational.`;
 
       // Get Microphone Stream
@@ -106,6 +126,7 @@ export class LiveClient {
         config: {
           responseModalities: [Modality.AUDIO],
           systemInstruction: systemInstruction,
+          tools: [{ googleSearch: {} }],
           speechConfig: {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Fenrir' } },
           },
@@ -157,6 +178,8 @@ export class LiveClient {
 
   private startAudioInput() {
     if (!inputAudioContext || !stream || !this.session) return;
+    this.isSpeechActive = false;
+    this.silenceFrames = 0;
 
     sourceInput = inputAudioContext.createMediaStreamSource(stream);
     processor = inputAudioContext.createScriptProcessor(4096, 1, 1);
@@ -171,6 +194,21 @@ export class LiveClient {
       }
       const rms = Math.sqrt(sum / inputData.length);
       this.onAudioLevel(rms * 5); // Scale up for visibility
+      const speakingNow = rms > this.speechThreshold;
+
+      if (speakingNow) {
+        this.silenceFrames = 0;
+        if (!this.isSpeechActive) {
+          this.isSpeechActive = true;
+          this.pushSelectedTextTurnContext();
+        }
+      } else if (this.isSpeechActive) {
+        this.silenceFrames += 1;
+        if (this.silenceFrames >= this.silenceFramesToEnd) {
+          this.isSpeechActive = false;
+          this.silenceFrames = 0;
+        }
+      }
 
       const pcm16 = float32ToPCM16(inputData);
       const base64Data = arrayBufferToBase64(pcm16);
@@ -205,6 +243,9 @@ export class LiveClient {
     inputAudioContext = null;
     outputAudioContext = null;
     this.session = null;
+    this.isSpeechActive = false;
+    this.silenceFrames = 0;
+    this.onAudioLevel(0);
   }
 
   async disconnect() {

@@ -17,6 +17,7 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 
 ### 2) AI image generation
 - Generates one newspaper-style image per story.
+- Uses 16:9 output framing for article-page fit and visual consistency.
 - Images are loaded lazily after text appears.
 - Image requests are deduped to avoid duplicate dev-mode calls.
 
@@ -28,6 +29,7 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
   - clue numbering from placed entries
 - If AI candidates fail, the app derives candidates from article text.
 - Final fallback is a static crossword.
+- Timeout guards ensure crossword generation always resolves (no indefinite puzzle spinner).
 
 ### 4) 3D flipbook newspaper UI
 - Pages are rendered as front/back sheet faces with 3D transforms.
@@ -35,8 +37,10 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 
 ### 5) Overflow-safe page layout
 - Top Stories page uses compact two-column layout + automatic fit scaling.
-- Article pages use automatic compact mode and two-column body mode for long summaries.
+- Article pages use adaptive compact mode, balanced two-column text flow for long summaries,
+  and dynamic scaling for very long stories.
 - Content is fitted to the page instead of relying on scrolling.
+- Cover metadata row spacing is adjusted for better readability.
 
 ### 6) Live voice companion
 - Uses Gemini Live API for real-time audio conversation.
@@ -83,6 +87,12 @@ Models currently used:
 4. Article images are loaded in the background with request deduping.
 5. User can select text in article pages; selected text is stored as conversation focus.
 6. Live companion streams mic audio and receives model audio, with selected-text focus injected per speech turn.
+
+## Reliability Guards
+
+- Initial news fetch has a timeout + retry path in the UI.
+- Crossword generation has request-level timeout guards and deterministic local fallback logic.
+- Shared promises and run-id checks prevent stale async responses from overwriting active state.
 
 ## Setup
 
