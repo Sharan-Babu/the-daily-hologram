@@ -1,0 +1,372 @@
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Article, CrosswordData } from '../types';
+import { CrosswordPage } from './CrosswordPage';
+
+interface NewspaperProps {
+  articles: Article[];
+  crosswordData: CrosswordData | null;
+}
+
+const MIN_PAGE_SCALE = 0.62;
+
+const usePageFit = (fitKey: string) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+
+  useLayoutEffect(() => {
+    let rafId = 0;
+    const container = containerRef.current;
+    const content = contentRef.current;
+    if (!container || !content) return;
+
+    const recompute = () => {
+      const containerEl = containerRef.current;
+      const contentEl = contentRef.current;
+      if (!containerEl || !contentEl) return;
+
+      // Measure natural content height before applying any shrink transform.
+      contentEl.style.transform = 'none';
+      contentEl.style.width = '100%';
+
+      const availableHeight = containerEl.clientHeight;
+      const contentHeight = contentEl.scrollHeight;
+      const nextScale = contentHeight > availableHeight
+        ? Math.max(MIN_PAGE_SCALE, availableHeight / contentHeight)
+        : 1;
+
+      setScale((prev) => (Math.abs(prev - nextScale) > 0.01 ? nextScale : prev));
+    };
+
+    rafId = window.requestAnimationFrame(recompute);
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(recompute);
+    });
+
+    observer.observe(container);
+    observer.observe(content);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [fitKey]);
+
+  const fitStyle = scale < 0.999
+    ? ({
+        transform: `scale(${scale})`,
+        transformOrigin: 'top left',
+        width: `${100 / scale}%`,
+      } as React.CSSProperties)
+    : undefined;
+
+  return { containerRef, contentRef, fitStyle };
+};
+
+export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData }) => {
+  const [currentPage, setCurrentPage] = useState(0);
+
+  // Pagination Logic
+  // Page 0: Cover
+  // Page 1: Intro
+  // Page 2..N+1: Articles (N = articles.length)
+  // Page N+2: Crossword
+  // Page N+3: Back Cover
+  const totalPages = 2 + articles.length + 2; 
+  // Total sheets = ceil(Total Pages / 2)
+  // Example: 5 articles -> 9 content pages -> 5 sheets.
+  const totalSheets = Math.ceil(totalPages / 2);
+
+  const handleNext = () => {
+    if (currentPage < totalSheets) {
+      setCurrentPage(currentPage + 1);
+    }
+  };
+
+  const handlePrev = () => {
+    if (currentPage > 0) {
+      setCurrentPage(currentPage - 1);
+    }
+  };
+
+  return (
+    <div className="relative w-full h-full flex items-center justify-center bg-stone-800">
+      <div className="absolute top-4 text-stone-500 text-xs font-mono z-0 tracking-widest uppercase">
+        Click page corners to flip
+      </div>
+
+      <div className="relative w-[800px] h-[600px] perspective-1500 group select-none">
+        
+        {/* Helper Navigation Zones - Restricted to edges to allow content interaction */}
+        {/* Left Click Zone (Previous) */}
+        <div 
+          className="absolute left-0 top-0 w-16 h-full z-50 cursor-pointer hover:bg-gradient-to-r from-black/10 to-transparent transition-all" 
+          onClick={handlePrev} 
+          title="Flip Back"
+        />
+        
+        {/* Right Click Zone (Next) */}
+        <div 
+          className="absolute right-0 top-0 w-16 h-full z-50 cursor-pointer hover:bg-gradient-to-l from-black/10 to-transparent transition-all" 
+          onClick={handleNext} 
+          title="Flip Forward"
+        />
+
+        {/* Render Sheets in Reverse Order so lower indices are on top when closed, but z-index logic handles the rest */}
+        {Array.from({ length: totalSheets }).map((_, index) => (
+            <Sheet 
+                key={index} 
+                index={index} 
+                currentPage={currentPage} 
+                articles={articles}
+                crosswordData={crosswordData}
+                totalSheets={totalSheets}
+            />
+        ))}
+
+      </div>
+    </div>
+  );
+};
+
+interface SheetProps {
+    index: number;
+    currentPage: number;
+    articles: Article[];
+    crosswordData: CrosswordData | null;
+    totalSheets: number;
+}
+
+const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordData, totalSheets }) => {
+    const isFlipped = index < currentPage;
+    
+    // Z-Index calculations
+    const zIndexRight = totalSheets - index;
+    const zIndexLeft = index;
+    const zIndex = isFlipped ? zIndexLeft : zIndexRight;
+
+    let transitionDelay = '0s, 0s'; 
+    if (isFlipped) {
+        if (zIndexRight > zIndexLeft) transitionDelay = '0s, 350ms';
+    } else {
+        if (zIndexLeft > zIndexRight) transitionDelay = '0s, 350ms';
+    }
+
+    // Determine Content
+    // Front Page Index = index * 2
+    // Back Page Index = index * 2 + 1
+    const frontPageIndex = index * 2;
+    const backPageIndex = index * 2 + 1;
+
+    const renderPageContent = (pageIndex: number) => {
+        if (pageIndex === 0) return <CoverPage />;
+        if (pageIndex === 1) return <IntroPage articles={articles} />;
+        
+        // Articles start at index 2
+        const artIndex = pageIndex - 2;
+        if (artIndex >= 0 && artIndex < articles.length) {
+            return <ArticlePage article={articles[artIndex]} pageNum={pageIndex + 1} />;
+        }
+        
+        // Crossword is after last article
+        if (artIndex === articles.length) {
+            return crosswordData ? (
+                <CrosswordPage data={crosswordData} /> 
+            ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-stone-100">
+                    <div className="w-8 h-8 border-4 border-stone-400 border-t-stone-800 rounded-full animate-spin mb-4"></div>
+                    <span className="font-serif italic text-stone-500">Composing Puzzle...</span>
+                </div>
+            );
+        }
+
+        // Back Cover
+        if (artIndex === articles.length + 1) {
+            return <BackCoverPage />;
+        }
+
+        return <EmptyPage />;
+    };
+
+    return (
+        <div 
+            className="absolute top-0 left-1/2 w-1/2 h-full transform-style-3d origin-left border-l border-stone-300"
+            style={{ 
+                transform: isFlipped ? 'rotateY(-180deg)' : 'rotateY(0deg)',
+                zIndex: zIndex,
+                transitionProperty: 'transform, z-index',
+                transitionDuration: '700ms, 0s', 
+                transitionDelay: transitionDelay,
+                transitionTimingFunction: 'ease-in-out'
+            }}
+        >
+            {/* Front of the sheet */}
+            <div className="absolute inset-0 w-full h-full backface-hidden paper-texture shadow-xl border-r border-stone-400 overflow-hidden">
+                {renderPageContent(frontPageIndex)}
+            </div>
+            
+            {/* Back of the sheet */}
+            <div className="absolute inset-0 w-full h-full backface-hidden rotate-y-180 paper-texture shadow-xl border-l border-stone-400 overflow-hidden">
+                {renderPageContent(backPageIndex)}
+            </div>
+        </div>
+    );
+};
+
+const CoverPage = () => (
+    <div className="p-8 h-full flex flex-col justify-between items-center text-center border-4 border-double border-stone-800 m-2">
+        <div className="w-full border-b-2 border-stone-800 pb-4">
+            <h4 className="text-xl font-serif text-stone-600 italic">Est. 2026</h4>
+        </div>
+        <div className="flex flex-col items-center">
+            <h1 className="text-6xl font-black font-serif uppercase tracking-tighter mb-4 text-stone-900 leading-none">
+                The Daily<br/>Hologram
+            </h1>
+            <div className="w-32 h-1 bg-stone-900 mb-2"></div>
+            <p className="text-xl font-serif text-stone-700">"News from the Future, Today"</p>
+        </div>
+        <div className="w-full border-t-2 border-stone-800 pt-4 flex justify-between font-bold font-sans text-stone-800 text-sm">
+            <span>VOL. CCIX</span>
+            <span>$1.50</span>
+            <span className="uppercase">{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span>
+        </div>
+    </div>
+);
+
+const IntroPage: React.FC<{articles: Article[]}> = ({ articles }) => {
+    const fitKey = useMemo(
+        () => articles.map((article, index) => `${index}:${article.category}:${article.title}`).join('|'),
+        [articles]
+    );
+    const { containerRef, contentRef, fitStyle } = usePageFit(fitKey);
+
+    return (
+        <div ref={containerRef} className="p-5 h-full paper-texture overflow-hidden">
+            <div ref={contentRef} style={fitStyle}>
+                <h2 className="text-2xl font-serif font-bold mb-4 text-stone-900 border-b-2 border-stone-800 pb-2">Top Stories</h2>
+                <ul className="grid grid-cols-2 gap-x-4 gap-y-3">
+                    {articles.map((article, i) => (
+                        <li key={i} className="border-b border-stone-300 pb-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">{article.category}</span>
+                                <span className="text-[10px] text-stone-500 italic">Pg {i + 2}</span>
+                            </div>
+                            <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900 break-words">
+                                {article.title}
+                            </p>
+                        </li>
+                    ))}
+                    <li className="border-b border-stone-300 pb-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">Fun & Games</span>
+                            <span className="text-[10px] text-stone-500 italic">Pg {articles.length + 2}</span>
+                        </div>
+                        <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900">Sunday Mini Crossword</p>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    );
+};
+
+const ArticlePage: React.FC<{ article: Article, pageNum: number }> = ({ article, pageNum }) => {
+    const wordCount = article.summary.trim().split(/\s+/).filter(Boolean).length;
+    const useTwoColumns = wordCount > 85;
+    const compact = wordCount > 110 || article.title.length > 95;
+    const imageHeightClass = compact ? 'h-28' : useTwoColumns ? 'h-32' : 'h-36';
+    const fitKey = useMemo(
+        () => `${article.title}|${article.summary}|${article.imageUrl || ''}|${article.isLoadingImage ? '1' : '0'}`,
+        [article]
+    );
+    const { containerRef, contentRef, fitStyle } = usePageFit(fitKey);
+
+    return (
+        <div ref={containerRef} className="p-5 h-full overflow-hidden">
+            <div ref={contentRef} style={fitStyle}>
+                {/* Header */}
+                <div className="flex items-center justify-between mb-2 border-b border-stone-300 pb-1">
+                    <span className="text-[10px] font-bold bg-stone-800 text-white px-2 py-0.5 uppercase">{article.category}</span>
+                    <span className="text-[10px] font-serif text-stone-500">Page {pageNum}</span>
+                </div>
+
+                {/* Headline */}
+                <h2 className={`font-serif font-black leading-tight mb-2 text-stone-900 break-words ${compact ? 'text-xl' : 'text-2xl'}`}>
+                    {article.title}
+                </h2>
+
+                {/* Image */}
+                <div className={`w-full ${imageHeightClass} mb-3 bg-stone-200 overflow-hidden relative border border-stone-300 shadow-inner grayscale contrast-125 sepia-[.3]`}>
+                    {article.imageUrl ? (
+                        <img src={article.imageUrl} alt={article.title} className="w-full h-full object-cover block" />
+                    ) : (
+                        <div className="w-full h-full flex items-center justify-center text-stone-400 flex-col gap-2">
+                            {article.isLoadingImage ? (
+                                <>
+                                <div className="w-8 h-8 border-4 border-stone-400 border-t-stone-600 rounded-full animate-spin"></div>
+                                <span className="text-xs font-serif italic">Developing photo...</span>
+                                </>
+                            ) : (
+                                <span className="text-xs font-serif italic">Image unavailable</span>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Body Text */}
+                <div
+                    className={`font-serif text-stone-800 text-justify break-words ${
+                        compact ? 'text-[11px] leading-[1.35]' : 'text-[12px] leading-[1.45]'
+                    } ${useTwoColumns ? 'columns-2 [column-gap:14px]' : ''}`}
+                >
+                    {article.summary.split('\n').map((paragraph, idx) => {
+                        if (!paragraph.trim()) return null;
+                        const paragraphClass = useTwoColumns
+                            ? 'mb-2'
+                            : idx === 0
+                                ? 'first-letter:text-3xl first-letter:font-black first-letter:float-left first-letter:mr-1 first-letter:mt-[-2px] mb-3'
+                                : 'mb-3 indent-4';
+                        return (
+                            <p key={idx} className={paragraphClass}>
+                                {paragraph}
+                            </p>
+                        );
+                    })}
+                </div>
+
+                {article.sourceUrl && (
+                    <p className="mt-2 text-[10px]">
+                        <a href={article.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-blue-800 underline hover:text-blue-600 break-all">
+                            Read full story online
+                        </a>
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+};
+
+const BackCoverPage = () => (
+    <div className="p-8 h-full flex flex-col justify-between items-center text-center paper-texture border-l border-stone-300">
+        <div className="w-full flex flex-col items-center">
+            <h3 className="text-2xl font-serif font-bold text-stone-800">Until Tomorrow</h3>
+            <p className="font-serif italic text-stone-600 mt-2">Another edition is already being typeset.</p>
+        </div>
+        
+        <div className="w-full border-t border-b border-stone-800 py-4 my-8">
+            <h4 className="font-sans font-black uppercase text-xl text-stone-900 tracking-widest">Subscribe Today</h4>
+            <p className="text-xs font-serif mt-2">Get the Daily Hologram beamed directly to your neural link.</p>
+        </div>
+
+        <div className="text-xs font-mono text-stone-400">
+            &copy; 2026 The Daily Hologram. All rights reserved.<br/>
+            Printed on 100% Recycled Pixels.
+        </div>
+    </div>
+);
+
+const EmptyPage = () => (
+    <div className="w-full h-full flex items-center justify-center bg-stone-100 opacity-50">
+        <span className="font-serif italic text-stone-300">Intentionally Blank</span>
+    </div>
+);

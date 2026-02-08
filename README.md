@@ -1,0 +1,117 @@
+# The Daily Hologram
+
+"News from the Future, Today"
+
+The Daily Hologram is a 3D newspaper-style React app that generates each edition with Gemini:
+- Top global stories (grounded with Google Search)
+- AI-generated editorial images
+- A daily mini crossword
+- A live voice companion for discussing current stories
+
+## What Is Implemented
+
+### 1) AI news edition generation
+- Fetches 5 current stories with category, title, summary, and source link.
+- Uses structured JSON output for stable rendering.
+
+### 2) AI image generation
+- Generates one newspaper-style image per story.
+- Images are loaded lazily after text appears.
+
+### 3) Crossword generation (latest architecture)
+- Gemini is used only to generate `answer + clue` entry candidates.
+- The crossword grid construction is done locally in TypeScript:
+  - 5x5 grid
+  - intersection-first placement
+  - clue numbering from placed entries
+- If AI candidates fail, the app derives candidates from article text.
+- Final fallback is a static crossword.
+
+### 4) 3D flipbook newspaper UI
+- Pages are rendered as front/back sheet faces with 3D transforms.
+- Includes pagination, flip animations, and z-index transition control.
+
+### 5) Overflow-safe page layout
+- Top Stories page uses compact two-column layout + automatic fit scaling.
+- Article pages use automatic compact mode and two-column body mode for long summaries.
+- Content is fitted to the page instead of relying on scrolling.
+
+### 6) Live voice companion
+- Uses Gemini Live API for real-time audio conversation.
+- Receives current article context for relevant discussion.
+
+## Tech Stack
+
+- React 19 + TypeScript
+- Vite 6
+- Tailwind utility classes (via CDN in `index.html`)
+- `@google/genai`
+
+Models currently used:
+- News text and crossword entry generation: `gemini-3-flash-preview`
+- Article images: `gemini-2.5-flash-image`
+- Live audio: `gemini-2.5-flash-native-audio-preview-12-2025`
+
+## Project Structure
+
+```text
+/
+├── App.tsx
+├── index.tsx
+├── index.html
+├── types.ts
+├── README.md
+├── components/
+│   ├── Newspaper.tsx
+│   ├── CrosswordPage.tsx
+│   └── LiveCompanion.tsx
+└── services/
+    ├── gemini.ts
+    └── liveClient.ts
+```
+
+## Runtime Flow
+
+1. App bootstrap loads one shared edition request (news + crossword) to avoid dev-mode duplicate request races.
+2. News is rendered.
+3. Crossword is rendered from the same edition dataset.
+4. Article images are loaded in the background with request deduping.
+5. User can flip pages and optionally talk to the Live companion.
+
+## Setup
+
+### Prerequisites
+- Node.js 18+
+- npm
+- Google GenAI API key
+
+### Environment
+Create or edit `.env.local`:
+
+```bash
+GEMINI_API_KEY=your_real_key_here
+```
+
+`vite.config.ts` maps `GEMINI_API_KEY` to `process.env.API_KEY` used by app services.
+
+### Install and run
+
+```bash
+npm install
+npm run dev
+```
+
+Dev server default:
+- `http://localhost:3000`
+
+### Production build
+
+```bash
+npm run build
+npm run preview
+```
+
+## Notes
+
+- In React Strict Mode, effects can run twice in development. The app includes request lifecycle guards and shared promises to prevent stale-overwrite bugs.
+- Crossword relevance depends on current story vocabulary quality; local grid construction is deterministic over provided entry candidates.

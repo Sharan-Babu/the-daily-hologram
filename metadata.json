@@ -1,0 +1,7 @@
+{
+  "name": "The Daily Hologram",
+  "description": "A 3D interactive newspaper that fetches real-time news, generates AI illustrations, and features a live voice-interactive AI companion.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
