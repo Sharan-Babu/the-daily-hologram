@@ -34,6 +34,8 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 ### 4) 3D flipbook newspaper UI
 - Pages are rendered as front/back sheet faces with 3D transforms.
 - Includes pagination, flip animations, and z-index transition control.
+- Bottom-left zoom controls allow users to resize the newspaper between 70% and 140%,
+  with centered scaling and one-click reset to 100%.
 
 ### 5) Overflow-safe page layout
 - Top Stories page uses compact two-column layout + automatic fit scaling.
@@ -87,6 +89,7 @@ Models currently used:
 4. Article images are loaded in the background with request deduping.
 5. User can select text in article pages; selected text is stored as conversation focus.
 6. Live companion streams mic audio and receives model audio, with selected-text focus injected per speech turn.
+7. User can zoom newspaper size using bottom-left `- / % / +` controls without affecting companion positioning.
 
 ## Reliability Guards
 

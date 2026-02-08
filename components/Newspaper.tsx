@@ -5,6 +5,7 @@ import { CrosswordPage } from './CrosswordPage';
 interface NewspaperProps {
   articles: Article[];
   crosswordData: CrosswordData | null;
+  zoomLevel?: number;
   onArticleSelectionChange?: (text: string) => void;
 }
 
@@ -65,8 +66,9 @@ const usePageFit = (fitKey: string, minScale: number = DEFAULT_MIN_PAGE_SCALE) =
   return { containerRef, contentRef, fitStyle };
 };
 
-export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, onArticleSelectionChange }) => {
+export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, zoomLevel = 1, onArticleSelectionChange }) => {
   const [currentPage, setCurrentPage] = useState(0);
+  const clampedZoom = Math.min(1.4, Math.max(0.7, zoomLevel));
 
   // Pagination Logic
   // Page 0: Cover
@@ -97,7 +99,13 @@ export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, o
         Click page corners to flip
       </div>
 
-      <div className="relative w-[800px] h-[600px] perspective-1500 group">
+      <div
+        className="relative w-[800px] h-[600px] perspective-1500 group"
+        style={{
+          transform: `scale(${clampedZoom})`,
+          transformOrigin: 'center center',
+        }}
+      >
         
         {/* Helper Navigation Zones - Restricted to edges to allow content interaction */}
         {/* Left Click Zone (Previous) */}

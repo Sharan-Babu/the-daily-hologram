@@ -12,6 +12,9 @@ let initialLoadPromise: Promise<InitialLoadData> | null = null;
 let crosswordPromise: Promise<CrosswordData> | null = null;
 const articleImagePromiseCache = new Map<string, Promise<string | null>>();
 const INITIAL_NEWS_TIMEOUT_MS = 90000;
+const NEWSPAPER_ZOOM_STEP = 0.1;
+const NEWSPAPER_ZOOM_MIN = 0.7;
+const NEWSPAPER_ZOOM_MAX = 1.4;
 
 const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -67,6 +70,7 @@ function App() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [crossword, setCrossword] = useState<CrosswordData | null>(null);
   const [selectedArticleText, setSelectedArticleText] = useState('');
+  const [newspaperZoom, setNewspaperZoom] = useState(1);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -198,8 +202,39 @@ function App() {
          <Newspaper
            articles={articles}
            crosswordData={crossword}
+           zoomLevel={newspaperZoom}
            onArticleSelectionChange={setSelectedArticleText}
          />
+      </div>
+
+      {/* Newspaper Zoom Controls */}
+      <div className="absolute left-6 bottom-6 z-50 flex items-center gap-2 bg-stone-900/85 border border-stone-600 rounded-lg px-2 py-1.5 shadow-lg">
+        <button
+          onClick={() => setNewspaperZoom((z) => Math.max(NEWSPAPER_ZOOM_MIN, Number((z - NEWSPAPER_ZOOM_STEP).toFixed(2))))}
+          className="w-8 h-8 rounded border border-stone-500 text-stone-100 hover:bg-stone-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled={newspaperZoom <= NEWSPAPER_ZOOM_MIN}
+          aria-label="Zoom out newspaper"
+          title="Zoom out"
+        >
+          -
+        </button>
+        <button
+          onClick={() => setNewspaperZoom(1)}
+          className="min-w-14 h-8 px-2 rounded border border-stone-500 text-stone-200 text-xs font-mono hover:bg-stone-700"
+          aria-label="Reset newspaper zoom"
+          title="Reset zoom"
+        >
+          {Math.round(newspaperZoom * 100)}%
+        </button>
+        <button
+          onClick={() => setNewspaperZoom((z) => Math.min(NEWSPAPER_ZOOM_MAX, Number((z + NEWSPAPER_ZOOM_STEP).toFixed(2))))}
+          className="w-8 h-8 rounded border border-stone-500 text-stone-100 hover:bg-stone-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled={newspaperZoom >= NEWSPAPER_ZOOM_MAX}
+          aria-label="Zoom in newspaper"
+          title="Zoom in"
+        >
+          +
+        </button>
       </div>
 
       {/* Floating Companion */}
