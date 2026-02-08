@@ -8,6 +8,7 @@ interface LiveCompanionProps {
 }
 
 export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles, selectedText = '' }) => {
+  const FOCUS_PREVIEW_MAX_CHARS = 120;
   const [status, setStatus] = useState<string>('disconnected');
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const clientRef = useRef<LiveClient | null>(null);
@@ -36,6 +37,10 @@ export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles, selected
 
   const isConnected = status === 'connected';
   const isConnecting = status === 'connecting';
+  const hasFocusText = selectedText.trim().length > 0;
+  const focusPreview = hasFocusText && selectedText.length > FOCUS_PREVIEW_MAX_CHARS
+    ? `${selectedText.slice(0, FOCUS_PREVIEW_MAX_CHARS).trimEnd()}...`
+    : selectedText;
 
   return (
     <div className="absolute bottom-6 right-6 z-50 flex flex-col items-end gap-2">
@@ -45,9 +50,10 @@ export const LiveCompanion: React.FC<LiveCompanionProps> = ({ articles, selected
          </div>
       )}
 
-      {!!selectedText && (
-        <div className="bg-stone-700/90 text-stone-100 text-[10px] px-2 py-1 rounded max-w-[220px] line-clamp-2">
-          Focus: "{selectedText}"
+      {hasFocusText && (
+        <div className="bg-stone-700/90 text-stone-100 text-[10px] px-2.5 py-1.5 rounded max-w-[240px] leading-snug shadow">
+          <div className="uppercase tracking-wide text-stone-300 mb-0.5">Focus</div>
+          <div className="break-words">{focusPreview}</div>
         </div>
       )}
       
