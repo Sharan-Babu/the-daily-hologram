@@ -303,23 +303,16 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
                         >
                           Use Defaults
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleGenerateCharacter}
-                          className="px-3 py-2 rounded-md border border-stone-400 bg-stone-100 text-stone-900 hover:bg-white transition-colors text-sm disabled:opacity-65"
-                          disabled={isGeneratingCharacter}
-                        >
-                          {isGeneratingCharacter ? "Generating..." : "Generate Character Art"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setComicCharacterImageDataUrl("")}
-                          className="px-3 py-2 rounded-md border border-stone-600 text-stone-300 hover:bg-stone-800 transition-colors text-sm"
-                        >
-                          Clear Custom Art
-                        </button>
-                        {characterGenerationError && <span className="text-xs text-red-300">{characterGenerationError}</span>}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handleGenerateCharacter}
+                        className="px-3 py-2 rounded-md border border-stone-400 bg-stone-100 text-stone-900 hover:bg-white transition-colors text-sm disabled:opacity-65"
+                        disabled={isGeneratingCharacter}
+                      >
+                        {isGeneratingCharacter ? "Generating..." : "Generate Character Art"}
+                      </button>
+                      {characterGenerationError && <span className="text-xs text-red-300">{characterGenerationError}</span>}
+                    </div>
                     </div>
 
                     <div className="rounded-lg border border-stone-700 bg-stone-900/70 p-3">
