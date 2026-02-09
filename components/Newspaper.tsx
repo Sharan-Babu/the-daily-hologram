@@ -487,12 +487,12 @@ const BackCoverPage = () => (
     <div className="p-8 h-full flex flex-col justify-between items-center text-center paper-texture border-l border-stone-300">
         <div className="w-full flex flex-col items-center">
             <h3 className="text-2xl font-serif font-bold text-stone-800">Until Tomorrow</h3>
-            <p className="font-serif italic text-stone-600 mt-2">Another edition is already being typeset.</p>
+            <p className="font-serif italic text-stone-600 mt-2">Tomorrow&apos;s stories are already taking shape.</p>
         </div>
         
         <div className="w-full border-t border-b border-stone-800 py-4 my-8">
             <h4 className="font-sans font-black uppercase text-xl text-stone-900 tracking-widest">Subscribe Today</h4>
-            <p className="text-xs font-serif mt-2">Get the Daily Hologram beamed directly to your neural link.</p>
+            <p className="text-xs font-serif mt-2">Get The Daily Hologram delivered with your morning brew.</p>
         </div>
 
         <div className="text-xs font-mono text-stone-400">
