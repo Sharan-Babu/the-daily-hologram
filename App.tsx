@@ -250,9 +250,14 @@ function App() {
   const handleGenerateEdition = (nextPreferences: EditionPreferences) => {
     const normalized = normalizeEditionPreferences(nextPreferences);
     saveEditionPreferences(normalized);
+    setLoading(true);
+    setLoadError(null);
+    setArticles([]);
+    setCrossword(null);
+    setComic(null);
+    setSelectedArticleText("");
     setPreferences(normalized);
     setActiveEditionPreferences(normalized);
-    setSelectedArticleText("");
     clearRequestCaches();
     setReloadToken((v) => v + 1);
     setIsSetupOpen(false);
