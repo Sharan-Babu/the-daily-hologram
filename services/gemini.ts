@@ -1,5 +1,5 @@
 import { GoogleGenAI, Modality, Type } from "@google/genai";
-import { Article, CrosswordData } from "../types";
+import { Article, CrosswordData, EditionPreferences } from "../types";
 
 // Initialize Gemini Client
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -376,16 +376,139 @@ Requirements:
   return sanitizePairs(raw.entries || []);
 };
 
+type NewsArticlePayload = {
+  title?: string;
+  summary?: string;
+  category?: string;
+  personalizationType?: "place" | "topic";
+};
+
+type NewsGenerationPayload = {
+  articles?: NewsArticlePayload[];
+  globalArticles?: NewsArticlePayload[];
+  personalizedArticles?: NewsArticlePayload[];
+};
+
+const sanitizeArticlePayload = (
+  article: NewsArticlePayload,
+  audience: "global" | "personalized"
+): Omit<Article, "sourceUrl" | "imageUrl" | "isLoadingImage"> | null => {
+  const title = article.title?.replace(/\s+/g, " ").trim();
+  const summary = article.summary?.replace(/\s+/g, " ").trim();
+  const category = article.category?.replace(/\s+/g, " ").trim();
+  const personalizationType = article.personalizationType;
+
+  if (!title || !summary || !category) return null;
+
+  return {
+    title,
+    summary,
+    category,
+    audience,
+    personalizationType:
+      audience === "personalized" && (personalizationType === "place" || personalizationType === "topic")
+        ? personalizationType
+        : undefined,
+  };
+};
+
+const fetchGlobalOnlyArticles = async (preferredLanguage: string): Promise<Article[]> => {
+  const response = await ai.models.generateContent({
+    model: "gemini-3-flash-preview",
+    contents: `
+      Find the top 5 most interesting and diverse global news stories right now.
+      Write title, summary, and category in ${preferredLanguage}.
+      Return valid JSON only with:
+      {
+        "articles": [{ "title": string, "summary": string, "category": string }]
+      }
+      `.trim(),
+    config: {
+      tools: [{ googleSearch: {} }],
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          articles: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                category: { type: Type.STRING },
+              },
+              required: ["title", "summary", "category"],
+            },
+          },
+        },
+        required: ["articles"],
+      },
+    },
+  });
+
+  const data = JSON.parse(response.text || "{}") as NewsGenerationPayload;
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const globalArticles = (data.articles || [])
+    .map((article) => sanitizeArticlePayload(article, "global"))
+    .filter((article): article is Omit<Article, "sourceUrl" | "imageUrl" | "isLoadingImage"> => Boolean(article))
+    .slice(0, 5);
+
+  return globalArticles.map((article, index) => ({
+    ...article,
+    sourceUrl: chunks[index]?.web?.uri || "",
+    imageUrl: undefined,
+    isLoadingImage: true,
+  }));
+};
+
 /**
  * Fetches news using Google Search grounding and returns structured JSON.
  */
-export const fetchNews = async (): Promise<Article[]> => {
+export const fetchNews = async (preferences: EditionPreferences): Promise<Article[]> => {
   try {
     const model = "gemini-3-flash-preview";
+    const place = preferences.placeOfInterest.trim();
+    const topics = preferences.topicsOfInterest.map((topic) => topic.trim()).filter(Boolean);
+    const preferredLanguage = preferences.preferredLanguage.trim() || "English";
+    const wantsPlaceStory = Boolean(place);
+    const wantsTopicStory = topics.length > 0;
+    const topicInstruction = wantsTopicStory
+      ? `Generate exactly 1 personalized topic story focused on these topics: ${topics.join(", ")}.`
+      : "Do not generate a topic-personalized story.";
+    const placeInstruction = wantsPlaceStory
+      ? `Generate exactly 1 personalized place story focused on this place: ${place}.`
+      : "Do not generate a place-personalized story.";
+
     const prompt = `
-      Find the top 5 most interesting and diverse global news stories right now.
-      For each story, provide a catchy headline (title), a concise news report (approx 80-100 words), and a category (e.g., Tech, World, Science).
-      Ensure the response is a valid JSON object with an "articles" array.
+      Build a newspaper edition using current real-world news.
+      Return valid JSON only.
+
+      Language:
+      - Write all titles, summaries, and categories in ${preferredLanguage}.
+
+      Global stories (mandatory):
+      - Provide exactly 5 stories in "globalArticles".
+      - These 5 must be diverse across world, policy, business, science, technology, culture, or sports.
+      - These 5 should prioritize broad discovery and must not all revolve around one region or one topic.
+
+      Personalized stories (optional add-ons):
+      - ${placeInstruction}
+      - ${topicInstruction}
+      - Put personalized stories in "personalizedArticles".
+      - For each personalized story, include personalizationType as either "place" or "topic".
+      - Keep personalizedArticles length at most 2.
+
+      For every story:
+      - Include title, summary (~80-100 words), and category.
+      - Ensure stories are factual and grounded in current coverage.
+      - Avoid duplicate or near-duplicate stories.
+
+      Output schema:
+      {
+        "globalArticles": [{ "title": string, "summary": string, "category": string }],
+        "personalizedArticles": [{ "title": string, "summary": string, "category": string, "personalizationType": "place" | "topic" }]
+      }
     `;
 
     const response = await ai.models.generateContent({
@@ -397,7 +520,7 @@ export const fetchNews = async (): Promise<Article[]> => {
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            articles: {
+            globalArticles: {
               type: Type.ARRAY,
               items: {
                 type: Type.OBJECT,
@@ -409,30 +532,77 @@ export const fetchNews = async (): Promise<Article[]> => {
                 required: ["title", "summary", "category"],
               },
             },
+            personalizedArticles: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  category: { type: Type.STRING },
+                  personalizationType: { type: Type.STRING },
+                },
+                required: ["title", "summary", "category", "personalizationType"],
+              },
+            },
           },
+          required: ["globalArticles", "personalizedArticles"],
         },
       },
     });
 
     const jsonText = response.text || "{}";
-    const data = JSON.parse(jsonText);
+    const data = JSON.parse(jsonText) as NewsGenerationPayload;
 
     // Extract source URLs from grounding metadata if available
     const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const articles: Article[] = (data.articles || []).map((article: any, index: number) => {
-      // Attempt to find a relevant link from grounding chunks (simple heuristic mapping)
+    const rawGlobalArticles = Array.isArray(data.globalArticles)
+      ? data.globalArticles
+      : Array.isArray(data.articles)
+        ? data.articles
+        : [];
+    const rawPersonalizedArticles = Array.isArray(data.personalizedArticles) ? data.personalizedArticles : [];
+
+    let globalArticles = rawGlobalArticles
+      .map((article) => sanitizeArticlePayload(article, "global"))
+      .filter((article): article is Omit<Article, "sourceUrl" | "imageUrl" | "isLoadingImage"> => Boolean(article))
+      .slice(0, 5);
+    const personalizedArticles = rawPersonalizedArticles
+      .map((article) => sanitizeArticlePayload(article, "personalized"))
+      .filter((article): article is Omit<Article, "sourceUrl" | "imageUrl" | "isLoadingImage"> => Boolean(article))
+      .filter((article) => article.personalizationType === "place" || article.personalizationType === "topic")
+      .slice(0, 2);
+
+    if (globalArticles.length < 5) {
+      console.warn("Primary news response did not include 5 global stories. Retrying with global-only prompt.");
+      const fallbackGlobal = await fetchGlobalOnlyArticles(preferredLanguage);
+      if (fallbackGlobal.length > 0) {
+        return [...fallbackGlobal, ...personalizedArticles.map((article) => ({
+          ...article,
+          sourceUrl: "",
+          imageUrl: undefined,
+          isLoadingImage: true,
+        }))];
+      }
+    }
+
+    const articles: Article[] = [...globalArticles, ...personalizedArticles].map((article, index) => {
       const chunk = chunks[index];
       const sourceUrl = chunk?.web?.uri || "";
 
       return {
         ...article,
         sourceUrl,
-        imageUrl: undefined, // Will be filled later
+        imageUrl: undefined,
         isLoadingImage: true,
       };
     });
 
-    return articles;
+    if (articles.length > 0) {
+      return articles;
+    }
+
+    throw new Error("No articles returned from news generation.");
   } catch (error) {
     console.error("Error fetching news:", error);
     // Fallback data in case of error

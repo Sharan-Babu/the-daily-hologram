@@ -270,7 +270,14 @@ const IntroPage: React.FC<{articles: Article[]}> = ({ articles }) => {
                     {articles.map((article, i) => (
                         <li key={i} className="border-b border-stone-300 pb-2">
                             <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">{article.category}</span>
+                                <div className="flex items-center gap-1.5">
+                                    <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">{article.category}</span>
+                                    {article.audience === 'personalized' && (
+                                        <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-[1px] rounded border border-stone-500 text-stone-700">
+                                            For You
+                                        </span>
+                                    )}
+                                </div>
                                 <span className="text-[10px] text-stone-500 italic">Pg {i + 2}</span>
                             </div>
                             <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900 break-words">
@@ -356,7 +363,19 @@ const ArticlePage: React.FC<{ article: Article, pageNum: number, onTextSelection
             >
                 {/* Header */}
                 <div className="flex items-center justify-between mb-2 border-b border-stone-300 pb-1">
-                    <span className="text-[10px] font-bold bg-stone-800 text-white px-2 py-0.5 uppercase">{article.category}</span>
+                    <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold bg-stone-800 text-white px-2 py-0.5 uppercase">{article.category}</span>
+                        {article.personalizationType === 'place' && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-stone-500 text-stone-700">
+                                Local
+                            </span>
+                        )}
+                        {article.personalizationType === 'topic' && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-stone-500 text-stone-700">
+                                Topic
+                            </span>
+                        )}
+                    </div>
                     <span className="text-[10px] font-serif text-stone-500">Page {pageNum}</span>
                 </div>
 
