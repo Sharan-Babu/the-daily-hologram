@@ -184,9 +184,6 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
                   comic learning journey.
                 </p>
               </div>
-              <div className="px-3 py-2 rounded-md border border-stone-600/80 bg-stone-800/80 text-[10px] uppercase tracking-wider text-stone-300">
-                {mode === "initial" ? "First Setup" : "Edit Edition"}
-              </div>
             </div>
           </div>
 
