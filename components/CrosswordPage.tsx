@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CrosswordData } from '../types';
 
 interface CrosswordPageProps {
@@ -6,12 +6,49 @@ interface CrosswordPageProps {
 }
 
 export const CrosswordPage: React.FC<CrosswordPageProps> = ({ data }) => {
-  // State for user input: 5x5 grid
-  const [userGrid, setUserGrid] = useState<string[][]>(
-    Array(5).fill(null).map(() => Array(5).fill(""))
+  const gridSize = Math.max(1, data.grid.length);
+  const normalizedGrid = useMemo(
+    () =>
+      data.grid.map((row) => {
+        const chars = row.split('');
+        if (chars.length >= gridSize) return chars.slice(0, gridSize).join('');
+        return [...chars, ...Array.from({ length: gridSize - chars.length }, () => '#')].join('');
+      }),
+    [data.grid, gridSize]
   );
+
+  const createEmptyUserGrid = (size: number): string[][] =>
+    Array.from({ length: size }, () => Array.from({ length: size }, () => ''));
+
+  const [userGrid, setUserGrid] = useState<string[][]>(createEmptyUserGrid(gridSize));
   const [checked, setChecked] = useState(false);
   const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    setUserGrid(createEmptyUserGrid(gridSize));
+    setChecked(false);
+    setRevealed(false);
+  }, [gridSize, normalizedGrid]);
+
+  const findNextEditableCell = (row: number, col: number): [number, number] | null => {
+    const start = row * gridSize + col + 1;
+    for (let idx = start; idx < gridSize * gridSize; idx++) {
+      const r = Math.floor(idx / gridSize);
+      const c = idx % gridSize;
+      if (normalizedGrid[r][c] !== '#') return [r, c];
+    }
+    return null;
+  };
+
+  const findPrevEditableCell = (row: number, col: number): [number, number] | null => {
+    const start = row * gridSize + col - 1;
+    for (let idx = start; idx >= 0; idx--) {
+      const r = Math.floor(idx / gridSize);
+      const c = idx % gridSize;
+      if (normalizedGrid[r][c] !== '#') return [r, c];
+    }
+    return null;
+  };
 
   const handleInputChange = (row: number, col: number, char: string) => {
     if (revealed) return; // Disable editing if revealed
@@ -26,24 +63,28 @@ export const CrosswordPage: React.FC<CrosswordPageProps> = ({ data }) => {
     });
     setChecked(false); // Reset check status on edit
 
-    // Simple auto-focus next cell logic (left-to-right)
-    if (val && col < 4 && data.grid[row][col+1] !== '#') {
-       const nextInput = document.getElementById(`cell-${row}-${col+1}`);
-       nextInput?.focus();
+    if (val) {
+      const next = findNextEditableCell(row, col);
+      if (next) {
+        const nextInput = document.getElementById(`cell-${next[0]}-${next[1]}`);
+        nextInput?.focus();
+      }
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent, row: number, col: number) => {
       // Backspace navigation
-      if (e.key === 'Backspace' && !userGrid[row][col] && col > 0) {
-          const prevInput = document.getElementById(`cell-${row}-${col-1}`);
+      if (e.key === 'Backspace' && !userGrid[row][col]) {
+          const prev = findPrevEditableCell(row, col);
+          if (!prev) return;
+          const prevInput = document.getElementById(`cell-${prev[0]}-${prev[1]}`);
           prevInput?.focus();
       }
   };
   
   const handleReveal = () => {
       // Fill user grid with solution
-      const solution = data.grid.map(row => row.split(''));
+      const solution = normalizedGrid.map(row => row.split(''));
       setUserGrid(solution);
       setRevealed(true);
       setChecked(false);
@@ -53,46 +94,71 @@ export const CrosswordPage: React.FC<CrosswordPageProps> = ({ data }) => {
       setChecked(true);
   };
   
-  // Pre-calculate numbers based on standard crossword numbering rules for the grid
-  const cellNumbers = Array(5).fill(null).map(() => Array(5).fill(0));
-  let counter = 1;
-  for(let r=0; r<5; r++) {
-      for(let c=0; c<5; c++) {
-          if (data.grid[r][c] === '#') continue;
-          const startsAcross = (c === 0 || data.grid[r][c-1] === '#') && (c+1 < 5 && data.grid[r][c+1] !== '#');
-          const startsDown = (r === 0 || data.grid[r-1][c] === '#') && (r+1 < 5 && data.grid[r+1][c] !== '#');
-          if (startsAcross || startsDown) {
-              cellNumbers[r][c] = counter++;
+  const cellNumbers = useMemo(() => {
+      // Pre-calculate numbers based on standard crossword numbering rules for the grid
+      const numbers = Array.from({ length: gridSize }, () => Array.from({ length: gridSize }, () => 0));
+      let counter = 1;
+      for (let r = 0; r < gridSize; r++) {
+          for (let c = 0; c < gridSize; c++) {
+              if (normalizedGrid[r][c] === '#') continue;
+              const startsAcross =
+                  (c === 0 || normalizedGrid[r][c - 1] === '#') &&
+                  c + 1 < gridSize &&
+                  normalizedGrid[r][c + 1] !== '#';
+              const startsDown =
+                  (r === 0 || normalizedGrid[r - 1][c] === '#') &&
+                  r + 1 < gridSize &&
+                  normalizedGrid[r + 1][c] !== '#';
+              if (startsAcross || startsDown) {
+                  numbers[r][c] = counter++;
+              }
           }
       }
-  }
+      return numbers;
+  }, [gridSize, normalizedGrid]);
 
   const isCorrect = (r: number, c: number) => {
-      if (data.grid[r][c] === '#') return true;
-      return userGrid[r][c] === data.grid[r][c];
+      if (normalizedGrid[r][c] === '#') return true;
+      return userGrid[r][c] === normalizedGrid[r][c];
   };
 
   // Safe filter for clues
   const acrossClues = data.clues?.filter(c => c.direction && c.direction.toLowerCase() === 'across') || [];
   const downClues = data.clues?.filter(c => c.direction && c.direction.toLowerCase() === 'down') || [];
+  const cellPixelSize = Math.max(26, Math.min(44, Math.floor(280 / gridSize)));
+  const cellFontSize = Math.max(16, Math.floor(cellPixelSize * 0.58));
+  const clueNumberFontSize = Math.max(7, Math.floor(cellPixelSize * 0.18));
 
   return (
     <div className="p-6 h-full flex flex-col items-center select-text">
         <div className="flex items-center justify-between w-full border-b-2 border-stone-800 pb-2 mb-4">
-             <h2 className="text-2xl font-serif font-black text-stone-900">Sunday Puzzle</h2>
+             <h2 className="text-2xl font-serif font-black text-stone-900">Today's Puzzle</h2>
         </div>
 
         {/* Grid */}
-        <div className="grid grid-cols-5 gap-0.5 bg-stone-900 p-1 mb-4 shadow-lg border border-stone-800">
-            {data.grid.map((rowStr, r) => (
+        <div
+            className="grid gap-0.5 bg-stone-900 p-1 mb-4 shadow-lg border border-stone-800"
+            style={{
+                gridTemplateColumns: `repeat(${gridSize}, minmax(0, 1fr))`,
+                width: `${gridSize * cellPixelSize + 6}px`,
+            }}
+        >
+            {normalizedGrid.map((rowStr, r) => (
                 rowStr.split('').map((char, c) => (
-                    <div key={`${r}-${c}`} className="relative w-10 h-10 bg-stone-100">
+                    <div
+                        key={`${r}-${c}`}
+                        className="relative bg-stone-100"
+                        style={{ width: `${cellPixelSize}px`, height: `${cellPixelSize}px` }}
+                    >
                         {char === '#' ? (
                             <div className="w-full h-full bg-stone-800 pattern-diagonal-lines" />
                         ) : (
                             <>
                                 {cellNumbers[r][c] > 0 && (
-                                    <span className="absolute top-0.5 left-0.5 text-[8px] font-sans font-bold text-stone-600 leading-none pointer-events-none">
+                                    <span
+                                        className="absolute top-0.5 left-0.5 font-sans font-bold text-stone-600 leading-none pointer-events-none"
+                                        style={{ fontSize: `${clueNumberFontSize}px` }}
+                                    >
                                         {cellNumbers[r][c]}
                                     </span>
                                 )}
@@ -105,10 +171,11 @@ export const CrosswordPage: React.FC<CrosswordPageProps> = ({ data }) => {
                                     onKeyDown={(e) => handleKeyDown(e, r, c)}
                                     autoComplete="off"
                                     readOnly={revealed}
-                                    className={`w-full h-full text-center text-xl font-serif font-bold uppercase bg-transparent outline-none focus:bg-blue-50/50 cursor-text z-20 relative
+                                    className={`w-full h-full text-center font-serif font-bold uppercase bg-transparent outline-none focus:bg-blue-50/50 cursor-text z-20 relative
                                         ${checked && !isCorrect(r, c) ? 'text-red-600 bg-red-100' : 'text-stone-900'}
                                         ${revealed ? 'text-stone-600' : ''}
                                     `}
+                                    style={{ fontSize: `${cellFontSize}px` }}
                                 />
                             </>
                         )}

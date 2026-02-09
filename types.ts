@@ -52,6 +52,6 @@ export interface CrosswordClue {
 }
 
 export interface CrosswordData {
-  grid: string[]; // Array of 5 strings (rows), use '#' for black squares.
+  grid: string[]; // Square grid rows, use '#' for black squares.
   clues: CrosswordClue[];
 }

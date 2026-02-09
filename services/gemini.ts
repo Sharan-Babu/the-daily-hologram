@@ -5,7 +5,10 @@ import { DEFAULT_EDITION_PREFERENCES } from "./preferences";
 // Initialize Gemini Client
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-const GRID_SIZE = 5;
+const MIN_GRID_SIZE = 5;
+const MAX_GRID_SIZE = 9;
+const MIN_CROSSWORD_WORD_LENGTH = 4;
+const MAX_CROSSWORD_WORD_LENGTH = MAX_GRID_SIZE;
 const CROSSWORD_LLM_TIMEOUT_MS = 20000;
 const CROSSWORD_TOTAL_TIMEOUT_MS = 26000;
 const COMIC_SCRIPT_MODEL = "gemini-3-flash-preview";
@@ -65,6 +68,30 @@ const STOPWORDS = new Set([
   "WAS",
 ]);
 
+const LOW_QUALITY_CROSSWORD_WORDS = new Set([
+  "BEING",
+  "INNER",
+  "THING",
+  "THINK",
+  "THOSE",
+  "THESE",
+  "OTHER",
+  "EVENT",
+  "STATE",
+  "GROUP",
+  "PEOPLE",
+  "ABOUT",
+  "AFTER",
+  "TODAY",
+  "WORLD",
+  "RIGHT",
+  "EARTH",
+  "LATER",
+  "EARLY",
+  "LOCAL",
+  "TOTAL",
+]);
+
 const extractImageDataUrl = (parts: Array<{ inlineData?: { mimeType?: string; data?: string } }> | undefined): string | null => {
   if (!parts) return null;
 
@@ -122,6 +149,58 @@ const loadDefaultComicReferenceImageDataUrl = async (): Promise<string | null> =
 
 const toWord = (value: string): string => value.replace(/[^A-Za-z]/g, "").toUpperCase();
 
+const normalizeAlpha = (value: string): string => value.toUpperCase().replace(/[^A-Z]/g, "");
+
+const clueLeaksAnswer = (answer: string, clue: string): boolean => {
+  const normalizedAnswer = normalizeAlpha(answer);
+  const normalizedClue = normalizeAlpha(clue);
+
+  if (!normalizedAnswer || !normalizedClue) return false;
+  if (normalizedClue.includes(normalizedAnswer)) return true;
+
+  for (let size = normalizedAnswer.length - 1; size >= 4; size--) {
+    for (let start = 0; start + size <= normalizedAnswer.length; start++) {
+      const fragment = normalizedAnswer.slice(start, start + size);
+      if (fragment.length >= 4 && normalizedClue.includes(fragment)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+const isLowQualityClue = (clue: string): boolean => {
+  const lower = clue.toLowerCase();
+  const bannedSubstrings = [
+    "from the story",
+    "from the article",
+    "from this article",
+    "word from",
+    "linked to",
+    "vocabulary",
+    "headline",
+    "coverage",
+  ];
+  if (bannedSubstrings.some((part) => lower.includes(part))) return true;
+  if (/\(\s*\d+\s*letters?\s*\)/i.test(clue)) return true;
+  if (clue.length < 16) return true;
+  return false;
+};
+
+const isWeakAnswer = (answer: string): boolean => {
+  if (STOPWORDS.has(answer) || LOW_QUALITY_CROSSWORD_WORDS.has(answer)) return true;
+  if (answer.length < MIN_CROSSWORD_WORD_LENGTH || answer.length > MAX_CROSSWORD_WORD_LENGTH) return true;
+  if (new Set(answer).size < 3) return true;
+  return false;
+};
+
+const scoreWord = (word: string): number => {
+  const uniqueLetters = new Set(word).size;
+  const uncommonLetterBonus = /[JQXZVK]/.test(word) ? 2 : 0;
+  return word.length * 3 + uniqueLetters + uncommonLetterBonus;
+};
+
 const shuffle = <T>(arr: T[]): T[] => {
   const next = [...arr];
   for (let i = next.length - 1; i > 0; i--) {
@@ -131,11 +210,12 @@ const shuffle = <T>(arr: T[]): T[] => {
   return next;
 };
 
-const createEmptyGrid = (): string[][] =>
-  Array.from({ length: GRID_SIZE }, () => Array.from({ length: GRID_SIZE }, () => "#"));
+const createEmptyGrid = (gridSize: number): string[][] =>
+  Array.from({ length: gridSize }, () => Array.from({ length: gridSize }, () => "#"));
 
 const getCell = (grid: string[][], row: number, col: number): string => {
-  if (row < 0 || col < 0 || row >= GRID_SIZE || col >= GRID_SIZE) return "#";
+  const gridSize = grid.length;
+  if (row < 0 || col < 0 || row >= gridSize || col >= gridSize) return "#";
   return grid[row][col];
 };
 
@@ -147,12 +227,13 @@ const canPlaceWord = (
   direction: Direction,
   mustIntersect: boolean
 ): { ok: boolean; intersections: number } => {
+  const gridSize = grid.length;
   const dr = direction === "down" ? 1 : 0;
   const dc = direction === "across" ? 1 : 0;
   const endRow = row + dr * (answer.length - 1);
   const endCol = col + dc * (answer.length - 1);
 
-  if (row < 0 || col < 0 || endRow >= GRID_SIZE || endCol >= GRID_SIZE) {
+  if (row < 0 || col < 0 || endRow >= gridSize || endCol >= gridSize) {
     return { ok: false, intersections: 0 };
   }
 
@@ -211,10 +292,11 @@ const getCandidates = (
   mustIntersect: boolean
 ): Array<{ row: number; col: number; direction: Direction; intersections: number }> => {
   const candidates: Array<{ row: number; col: number; direction: Direction; intersections: number }> = [];
+  const gridSize = grid.length;
 
   for (const direction of ["across", "down"] as const) {
-    for (let r = 0; r < GRID_SIZE; r++) {
-      for (let c = 0; c < GRID_SIZE; c++) {
+    for (let r = 0; r < gridSize; r++) {
+      for (let c = 0; c < gridSize; c++) {
         const check = canPlaceWord(grid, pair.answer, r, c, direction, mustIntersect);
         if (check.ok) {
           candidates.push({ row: r, col: c, direction, intersections: check.intersections });
@@ -228,16 +310,17 @@ const getCandidates = (
 
 const clueStartsFromGrid = (grid: string[]) => {
   const starts: Array<{ row: number; col: number; number: number; direction: Direction }> = [];
+  const gridSize = grid.length;
   let number = 1;
 
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
       if (grid[r][c] === "#") continue;
 
       const startsAcross =
-        (c === 0 || grid[r][c - 1] === "#") && c + 1 < GRID_SIZE && grid[r][c + 1] !== "#";
+        (c === 0 || grid[r][c - 1] === "#") && c + 1 < gridSize && grid[r][c + 1] !== "#";
       const startsDown =
-        (r === 0 || grid[r - 1][c] === "#") && r + 1 < GRID_SIZE && grid[r + 1][c] !== "#";
+        (r === 0 || grid[r - 1][c] === "#") && r + 1 < gridSize && grid[r + 1][c] !== "#";
 
       if (startsAcross) starts.push({ row: r, col: c, number, direction: "across" });
       if (startsDown) starts.push({ row: r, col: c, number, direction: "down" });
@@ -250,10 +333,11 @@ const clueStartsFromGrid = (grid: string[]) => {
 
 const readAnswerFromGrid = (grid: string[], row: number, col: number, direction: Direction): string => {
   const chars: string[] = [];
+  const gridSize = grid.length;
   let r = row;
   let c = col;
 
-  while (r < GRID_SIZE && c < GRID_SIZE && grid[r][c] !== "#") {
+  while (r < gridSize && c < gridSize && grid[r][c] !== "#") {
     chars.push(grid[r][c]);
     if (direction === "across") c++;
     else r++;
@@ -262,74 +346,167 @@ const readAnswerFromGrid = (grid: string[], row: number, col: number, direction:
   return chars.join("");
 };
 
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+
+const chooseGridSizes = (pairs: WordHintPair[]): number[] => {
+  if (!pairs.length) return [MIN_GRID_SIZE];
+
+  const longest = pairs.reduce((max, pair) => Math.max(max, pair.answer.length), 0);
+  const densitySize = Math.ceil(Math.sqrt(Math.max(20, pairs.length * 6)));
+  const target = clamp(Math.max(longest, densitySize), MIN_GRID_SIZE, MAX_GRID_SIZE);
+
+  const sizes: number[] = [];
+  for (let size = target; size <= MAX_GRID_SIZE; size++) sizes.push(size);
+  for (let size = target - 1; size >= MIN_GRID_SIZE; size--) sizes.push(size);
+
+  return Array.from(new Set(sizes));
+};
+
 const buildCrosswordFromPairs = (pairs: WordHintPair[]): CrosswordData | null => {
-  const sortedPairs = [...pairs].sort((a, b) => b.answer.length - a.answer.length);
+  const sortedPairs = [...pairs]
+    .filter((pair) => pair.answer.length <= MAX_GRID_SIZE)
+    .sort((a, b) => b.answer.length - a.answer.length);
 
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const grid = createEmptyGrid();
-    const placements: Placement[] = [];
-    const answerToClue = new Map<string, string>();
-    const workingPairs = attempt === 0 ? sortedPairs : shuffle(sortedPairs);
+  if (!sortedPairs.length) return null;
 
-    for (const pair of workingPairs) {
-      const mustIntersect = placements.length > 0;
-      const candidates = getCandidates(grid, pair, mustIntersect);
+  for (const gridSize of chooseGridSizes(sortedPairs)) {
+    const maxPlacements = Math.min(10, Math.max(6, Math.floor(gridSize * 1.4)));
+    const minPlacements = gridSize >= 7 ? 5 : 4;
+    const minClues = minPlacements;
+    const center = (gridSize - 1) / 2;
 
-      if (!candidates.length) continue;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const grid = createEmptyGrid(gridSize);
+      const placements: Placement[] = [];
+      const answerToClue = new Map<string, string>();
+      const workingPairs = attempt === 0 ? sortedPairs : shuffle(sortedPairs);
 
-      candidates.sort((a, b) => {
-        if (b.intersections !== a.intersections) return b.intersections - a.intersections;
-        const aCenterBias = Math.abs(2 - a.row) + Math.abs(2 - a.col);
-        const bCenterBias = Math.abs(2 - b.row) + Math.abs(2 - b.col);
-        return aCenterBias - bCenterBias;
-      });
+      for (const pair of workingPairs) {
+        const mustIntersect = placements.length > 0;
+        const candidates = getCandidates(grid, pair, mustIntersect);
 
-      const pickPool = candidates.slice(0, Math.min(3, candidates.length));
-      const picked = pickPool[Math.floor(Math.random() * pickPool.length)];
+        if (!candidates.length) continue;
 
-      placeWord(grid, pair.answer, picked.row, picked.col, picked.direction);
-      placements.push({
-        answer: pair.answer,
-        clue: pair.clue,
-        row: picked.row,
-        col: picked.col,
-        direction: picked.direction,
-      });
+        candidates.sort((a, b) => {
+          if (b.intersections !== a.intersections) return b.intersections - a.intersections;
+          const aCenterBias = Math.abs(center - a.row) + Math.abs(center - a.col);
+          const bCenterBias = Math.abs(center - b.row) + Math.abs(center - b.col);
+          return aCenterBias - bCenterBias;
+        });
 
-      if (!answerToClue.has(pair.answer)) {
-        answerToClue.set(pair.answer, pair.clue);
+        const pickPool = candidates.slice(0, Math.min(4, candidates.length));
+        const picked = pickPool[Math.floor(Math.random() * pickPool.length)];
+
+        placeWord(grid, pair.answer, picked.row, picked.col, picked.direction);
+        placements.push({
+          answer: pair.answer,
+          clue: pair.clue,
+          row: picked.row,
+          col: picked.col,
+          direction: picked.direction,
+        });
+
+        if (!answerToClue.has(pair.answer)) {
+          answerToClue.set(pair.answer, pair.clue);
+        }
+
+        if (placements.length >= maxPlacements) break;
       }
 
-      if (placements.length >= 7) break;
+      if (placements.length < minPlacements) continue;
+
+      const gridRows = grid.map((row) => row.join(""));
+      const starts = clueStartsFromGrid(gridRows);
+      if (starts.length < minClues) continue;
+
+      const clues: CrosswordData["clues"] = starts.map((start) => {
+        const answer = readAnswerFromGrid(gridRows, start.row, start.col, start.direction);
+        const exactPlacement = placements.find(
+          (p) => p.row === start.row && p.col === start.col && p.direction === start.direction
+        );
+
+        return {
+          number: start.number,
+          direction: start.direction,
+          text:
+            exactPlacement?.clue ||
+            answerToClue.get(answer) ||
+            "News-themed vocabulary term.",
+        };
+      });
+
+      return { grid: gridRows, clues };
     }
-
-    if (placements.length < 3) continue;
-
-    const gridRows = grid.map((row) => row.join(""));
-    const starts = clueStartsFromGrid(gridRows);
-    if (!starts.length) continue;
-
-    const clues: CrosswordData["clues"] = starts.map((start) => {
-      const answer = readAnswerFromGrid(gridRows, start.row, start.col, start.direction);
-      const exactPlacement = placements.find(
-        (p) => p.row === start.row && p.col === start.col && p.direction === start.direction
-      );
-
-      return {
-        number: start.number,
-        direction: start.direction,
-        text:
-          exactPlacement?.clue ||
-          answerToClue.get(answer) ||
-          `News-themed word (${answer.length} letters).`,
-      };
-    });
-
-    return { grid: gridRows, clues };
   }
 
   return null;
 };
+
+const CURATED_CROSSWORD_PAIRS: WordHintPair[] = [
+  { answer: "VETO", clue: "Power used to block an approved measure." },
+  { answer: "MERGE", clue: "Combine two firms into one entity." },
+  { answer: "GLUT", clue: "Oversupply that drives prices downward." },
+  { answer: "TREAT", clue: "Medical plan chosen after diagnosis." },
+  { answer: "TARIFF", clue: "Border tax placed on imported goods." },
+  { answer: "EMBARGO", clue: "Government ban on trade with a nation." },
+  { answer: "QUORUM", clue: "Minimum attendance needed for a valid vote." },
+  { answer: "CENSUS", clue: "Nationwide population count done by government." },
+  { answer: "SEISMIC", clue: "Relating to earthquake activity beneath ground." },
+  { answer: "GENOME", clue: "Complete set of hereditary instructions in a cell." },
+  { answer: "VACCINE", clue: "Preventive shot that trains immune defenses." },
+  { answer: "QUASAR", clue: "Extremely bright object powered by a black hole." },
+  { answer: "ORBITAL", clue: "Describing a path circling a planet." },
+  { answer: "FUSION", clue: "Process where light nuclei join and release energy." },
+  { answer: "PLASMA", clue: "Ionized state of matter found in stars." },
+  { answer: "CARBON", clue: "Element central to fuel cycles and climate." },
+  { answer: "OZONE", clue: "Upper-atmosphere gas that blocks ultraviolet radiation." },
+  { answer: "GLACIER", clue: "Slow-moving mass of ice on land." },
+  { answer: "MONSOON", clue: "Seasonal wind pattern bringing heavy rains." },
+  { answer: "DROUGHT", clue: "Long spell of severe rainfall shortage." },
+  { answer: "DELUGE", clue: "Sudden flood after intense rainfall." },
+  { answer: "VECTOR", clue: "Carrier organism that spreads disease." },
+  { answer: "ANTIBODY", clue: "Protein that binds to specific foreign targets." },
+  { answer: "IMMUNE", clue: "Resistant to infection after exposure or vaccination." },
+  { answer: "ETHICS", clue: "Principles guiding right conduct in decisions." },
+  { answer: "BAILOUT", clue: "Emergency rescue funds for failing institutions." },
+  { answer: "CREDIT", clue: "Borrowing trust measure used by lenders." },
+  { answer: "DEFICIT", clue: "Shortfall when spending exceeds income." },
+  { answer: "GROWTH", clue: "Increase in output across an economy." },
+  { answer: "INFLUX", clue: "Large arrival of people or resources." },
+  { answer: "EXPORT", clue: "Goods sold abroad by domestic producers." },
+  { answer: "IMPORT", clue: "Goods purchased from foreign suppliers." },
+  { answer: "CIPHER", clue: "Code system used to hide information." },
+  { answer: "ENCRYPT", clue: "Transform data so only authorized users can read." },
+  { answer: "LATENCY", clue: "Delay between command and system response." },
+  { answer: "ROBOTIC", clue: "Describing tasks performed by programmable machines." },
+  { answer: "QUANTUM", clue: "Scale where energy behaves in discrete packets." },
+  { answer: "NEURAL", clue: "Relating to nerves or brain signaling." },
+  { answer: "AURORA", clue: "Polar sky glow caused by solar particles." },
+  { answer: "MAGMA", clue: "Molten rock below Earth's surface." },
+  { answer: "TECTONIC", clue: "Relating to movement of crustal plates." },
+  { answer: "DIPLOMAT", clue: "Official who negotiates between governments." },
+  { answer: "TREATY", clue: "Formal agreement signed by sovereign states." },
+  { answer: "TRUCE", clue: "Temporary halt in active fighting." },
+  { answer: "SANCTION", clue: "Penalty imposed to pressure another state." },
+  { answer: "MANDATE", clue: "Official authority granted to act." },
+  { answer: "STATUTE", clue: "Written law formally enacted by legislature." },
+  { answer: "BALLOT", clue: "Official paper or device used to vote." },
+  { answer: "TENURE", clue: "Length of time in an appointed role." },
+  { answer: "SALARY", clue: "Fixed regular pay for professional work." },
+  { answer: "ARTERY", clue: "Major blood vessel carrying blood from heart." },
+  { answer: "CORTEX", clue: "Outer layer of the brain involved in thought." },
+  { answer: "KINETIC", clue: "Related to motion and moving bodies." },
+  { answer: "FISSION", clue: "Split of heavy nucleus releasing energy." },
+  { answer: "SENSOR", clue: "Device that detects a physical change." },
+  { answer: "RADIUS", clue: "Distance from center to a circle's edge." },
+  { answer: "ALLOY", clue: "Metal blend designed for better properties." },
+  { answer: "PIVOT", clue: "Strategic shift to a new direction." },
+  { answer: "LEGACY", clue: "Long-term impact left by earlier actions." },
+  { answer: "VERDICT", clue: "Formal decision delivered by a jury." },
+  { answer: "JURIST", clue: "Expert scholar or practitioner of law." },
+  { answer: "SUMMIT", clue: "High-level meeting of national leaders." },
+  { answer: "REFORM", clue: "Policy change intended to improve systems." },
+];
 
 const sanitizePairs = (pairs: WordHintPair[]): WordHintPair[] => {
   const seen = new Set<string>();
@@ -337,39 +514,23 @@ const sanitizePairs = (pairs: WordHintPair[]): WordHintPair[] => {
 
   for (const pair of pairs) {
     const answer = toWord(pair.answer);
-    const clue = pair.clue?.trim();
+    const clue = pair.clue?.replace(/\s+/g, " ").trim();
 
-    if (answer.length < 3 || answer.length > GRID_SIZE) continue;
-    if (!clue) continue;
-    if (STOPWORDS.has(answer)) continue;
+    if (isWeakAnswer(answer)) continue;
+    if (!clue || isLowQualityClue(clue)) continue;
+    if (clueLeaksAnswer(answer, clue)) continue;
     if (seen.has(answer)) continue;
 
     seen.add(answer);
     cleaned.push({ answer, clue });
   }
 
-  return cleaned;
+  return cleaned.sort((a, b) => scoreWord(b.answer) - scoreWord(a.answer));
 };
 
-const extractPairsFromArticles = (articles: Article[]): WordHintPair[] => {
-  const pairs: WordHintPair[] = [];
-
-  for (const article of articles) {
-    const sourceText = `${article.title} ${article.summary}`;
-    const words = sourceText
-      .split(/\s+/)
-      .map((token) => toWord(token))
-      .filter((token) => token.length >= 3 && token.length <= GRID_SIZE && !STOPWORDS.has(token));
-
-    for (const word of words.slice(0, 6)) {
-      pairs.push({
-        answer: word,
-        clue: `From the story: ${article.title}`,
-      });
-    }
-  }
-
-  return sanitizePairs(pairs).slice(0, 20);
+const getCuratedVocabularyPairs = (): WordHintPair[] => {
+  const cleaned = sanitizePairs(CURATED_CROSSWORD_PAIRS);
+  return shuffle(cleaned).slice(0, 40);
 };
 
 const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
@@ -385,24 +546,44 @@ const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: st
   }
 };
 
-const generateWordHintPairs = async (articles: Article[]): Promise<WordHintPair[]> => {
-  const context = articles
-    .slice(0, 5)
-    .map((article, index) => `Story ${index + 1}: ${article.title}\nSummary: ${article.summary}`)
-    .join("\n\n");
-
+const generateWordHintPairs = async (): Promise<WordHintPair[]> => {
   const prompt = `
-Create crossword entry ideas from the stories below.
+You are constructing a high-quality standalone newspaper mini crossword.
+Generate challenging but fair English vocabulary entries and clean clues.
+This puzzle is intentionally NOT based on any specific article or headline.
 Return JSON only.
-
-${context}
 
 Requirements:
 - Return object: { "entries": [{ "answer": string, "clue": string }] }
-- Provide 12 entries.
-- answer must be a single uppercase English word with 3 to 5 letters.
-- clue must be concise and specific to news context.
+- Provide 24 entries.
+- answer must be a single uppercase English word with 4 to 8 letters.
+- Prefer specific, content-heavy vocabulary from civics, science, diplomacy, economics, climate, technology, medicine, and law.
+- Avoid basic filler words, vague abstractions, and over-common terms.
+- At least 16 entries should be medium difficulty or above for an adult newspaper reader.
+- Favor nouns/adjectives/verbs that carry clear topical meaning.
+- clue style: concise newspaper clue, 5 to 12 words, no fluff.
+- clue must be solvable without seeing the answer.
+- clue must sound like a real crossword clue, not a topic label.
+- clue must NEVER mention article/story/headline/source/report.
+- clue must NEVER include letter counts or patterns like "(5 letters)".
+- clue must NEVER contain:
+  1) the answer text,
+  2) a direct morphological variant of the answer.
+- Good clue patterns: definition, context, function, or implication.
+- Avoid giveaway patterns like "word for..." or "term meaning...".
 - Avoid duplicate answers.
+
+Good output style examples (style only, do not copy answers):
+- {"answer":"TREAT","clue":"Medical plan chosen after diagnosis."}
+- {"answer":"VETO","clue":"Power used to block a proposal."}
+- {"answer":"MERGE","clue":"Combine two firms into one entity."}
+- {"answer":"GLUT","clue":"Oversupply that pushes prices downward."}
+
+Bad clue examples (never do this):
+- "From the story: ... "
+- "Science vocabulary linked to ..."
+- "Word from recent report ..."
+- "Inflation term (5 letters)."
   `.trim();
 
   const response = await ai.models.generateContent({
@@ -427,7 +608,7 @@ Requirements:
         },
         required: ["entries"],
       },
-      temperature: 0.2,
+      temperature: 0.3,
     },
   });
 
@@ -971,25 +1152,25 @@ Return:
 
 /**
  * Generates a mini crossword puzzle from word/clue pairs.
- * LLM generates only entry candidates; grid alignment is done in local code.
+ * LLM generates standalone vocabulary candidates; grid alignment is done in local code.
  */
-export const generateCrossword = async (articles: Article[]): Promise<CrosswordData> => {
+export const generateCrossword = async (_articles: Article[]): Promise<CrosswordData> => {
   const run = async (): Promise<CrosswordData> => {
     try {
       const llmPairs = await withTimeout(
-        generateWordHintPairs(articles),
+        generateWordHintPairs(),
         CROSSWORD_LLM_TIMEOUT_MS,
         "Crossword word/clue generation"
       );
       const crossword = buildCrosswordFromPairs(llmPairs);
       if (crossword) return crossword;
 
-      console.warn("Crossword alignment failed for LLM pairs. Trying article-derived pairs.");
+      console.warn("Crossword alignment failed for LLM pairs. Trying curated vocabulary pairs.");
     } catch (error) {
-      console.warn("Crossword word/clue generation failed. Falling back to local extraction.", error);
+      console.warn("Crossword word/clue generation failed. Falling back to curated vocabulary.", error);
     }
 
-    const localPairs = extractPairsFromArticles(articles);
+    const localPairs = getCuratedVocabularyPairs();
     const localCrossword = buildCrosswordFromPairs(localPairs);
     if (localCrossword) return localCrossword;
 

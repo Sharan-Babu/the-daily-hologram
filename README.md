@@ -68,12 +68,12 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 - Image requests are deduped to avoid duplicate dev-mode calls.
 
 ### 5) Crossword generation (latest architecture)
-- Gemini is used only to generate `answer + clue` entry candidates.
+- Gemini is used only to generate standalone `answer + clue` vocabulary candidates.
 - The crossword grid construction is done locally in TypeScript:
-  - 5x5 grid
+  - adaptive square grid (larger when vocabulary requires it)
   - intersection-first placement
   - clue numbering from placed entries
-- If AI candidates fail, the app derives candidates from article text.
+- If AI candidates fail, the app uses a curated local vocabulary bank.
 - Final fallback is a static crossword.
 - Timeout guards ensure crossword generation always resolves (no indefinite puzzle spinner).
 

@@ -319,7 +319,7 @@ const IntroPage: React.FC<{articles: Article[]; comicCharacterName: string}> = (
                             <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">Fun & Games</span>
                             <span className="text-[10px] text-stone-500 italic">Pg {articles.length + 3}</span>
                         </div>
-                        <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900">Sunday Mini Crossword</p>
+                        <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900">Today's Puzzle</p>
                     </li>
                 </ul>
             </div>
