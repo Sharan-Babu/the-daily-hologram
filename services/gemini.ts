@@ -710,11 +710,14 @@ export const fetchNews = async (preferences: EditionPreferences): Promise<Articl
     const model = "gemini-3-flash-preview";
     const place = preferences.placeOfInterest.trim();
     const topics = preferences.topicsOfInterest.map((topic) => topic.trim()).filter(Boolean);
+    const selectedTopic = topics.length > 0
+      ? topics[Math.floor(Math.random() * topics.length)]
+      : "";
     const preferredLanguage = preferences.preferredLanguage.trim() || "English";
     const wantsPlaceStory = Boolean(place);
     const wantsTopicStory = topics.length > 0;
     const topicInstruction = wantsTopicStory
-      ? `Generate exactly 1 personalized topic story focused on these topics: ${topics.join(", ")}.`
+      ? `Generate exactly 1 personalized topic story focused on this selected topic: ${selectedTopic}.`
       : "Do not generate a topic-personalized story.";
     const placeInstruction = wantsPlaceStory
       ? `Generate exactly 1 personalized place story focused on this place: ${place}.`
