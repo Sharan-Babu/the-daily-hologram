@@ -25,6 +25,7 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 - Setup includes a **Generate Character Image** action:
   - Generates a reference design image for the comic character.
   - Saves that image in browser localStorage for future consistency.
+- Setup UI uses a newspaper-style “edition workshop” panel that matches the app’s visual language.
 - Comic character setup is in a collapsible section to reduce visual clutter.
 - The comic section includes compact continuity-memory controls:
   - View recent summaries
