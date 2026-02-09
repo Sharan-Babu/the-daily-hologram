@@ -143,15 +143,22 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
     setHistoryFeedback(null);
   };
 
-  const handleSaveHistory = () => {
+  const persistHistory = () => {
     replaceComicHistory(draftPreferences, comicHistoryEntries);
     setComicHistoryEntries(loadComicHistory(draftPreferences));
     setIsHistoryDirty(false);
-    setHistoryFeedback("Continuity memory saved.");
+  };
+
+  const handleSaveHistory = () => {
+    persistHistory();
+    setHistoryFeedback("Story memory saved.");
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isHistoryDirty) {
+      persistHistory();
+    }
     onSubmit(draftPreferences);
   };
 
@@ -165,8 +172,8 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
           Build Today&apos;s Edition
         </h1>
         <p className="text-sm md:text-base text-stone-400 mt-2">
-          The Daily Hologram always includes 5 diverse global stories. Add your interests and comic settings to shape
-          personalized pages and the daily learning strip.
+          Choose what you want in today&apos;s paper. Global discovery stories are always included, and your settings add
+          personalized pages plus a daily comic lesson.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-6">
@@ -310,24 +317,21 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-stone-500 text-[10px] text-center px-2">
-                        Add default image file
+                        Starter character art unavailable
                       </div>
                     )}
                   </div>
 
                   <div className="text-[11px] text-stone-400 leading-relaxed max-w-xl">
-                    If character fields are left blank, defaults are used: <span className="text-stone-200">Milo</span>, <span className="text-stone-200">Otter</span>,
-                    and <span className="text-stone-200">"Curious newspaper detective with a satchel and warm smile."</span>
+                    Use this section only if you want to customize your comic character.
                     <br />
-                    To use your default otter image, place file at:
-                    <br />
-                    <code className="text-stone-200">/Users/sharanbabu/Desktop/the-daily-hologram/public/commic_otter.png</code>
+                    Prefer to keep it simple? Tap <span className="text-stone-200">Use Defaults</span> and continue.
                   </div>
                 </div>
 
                 <div className="border border-stone-700 rounded-md p-3">
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <h3 className="text-[11px] uppercase tracking-widest text-stone-400">Continuity Memory</h3>
+                    <h3 className="text-[11px] uppercase tracking-widest text-stone-400">Story Memory</h3>
                     <div className="flex items-center gap-2">
                       {isHistoryDirty && (
                         <button
@@ -343,7 +347,7 @@ export const EditionSetup: React.FC<EditionSetupProps> = ({
                   </div>
 
                   {visibleHistory.length === 0 ? (
-                    <p className="text-[11px] text-stone-500">No summaries yet for this character profile.</p>
+                    <p className="text-[11px] text-stone-500">No saved story memory yet for this character.</p>
                   ) : (
                     <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
                       {visibleHistory.map((entry, idx) => {
