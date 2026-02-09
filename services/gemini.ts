@@ -1,5 +1,5 @@
 import { GoogleGenAI, Modality, Type } from "@google/genai";
-import { Article, CrosswordData, EditionPreferences } from "../types";
+import { Article, ComicPanel, ComicStripData, CrosswordData, EditionPreferences } from "../types";
 
 // Initialize Gemini Client
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -7,6 +7,8 @@ const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 const GRID_SIZE = 5;
 const CROSSWORD_LLM_TIMEOUT_MS = 20000;
 const CROSSWORD_TOTAL_TIMEOUT_MS = 26000;
+const COMIC_SCRIPT_MODEL = "gemini-3-flash-preview";
+const COMIC_IMAGE_MODEL = "gemini-3-pro-image-preview";
 
 const FALLBACK_CROSSWORD: CrosswordData = {
   grid: ["SPACE", "T#R#O", "AREAS", "R#A#S", "TESTS"],
@@ -60,6 +62,23 @@ const STOPWORDS = new Set([
   "WERE",
   "WAS",
 ]);
+
+const extractImageDataUrl = (parts: Array<{ inlineData?: { mimeType?: string; data?: string } }> | undefined): string | null => {
+  if (!parts) return null;
+
+  for (const part of parts) {
+    if (part.inlineData?.data && part.inlineData?.mimeType) {
+      return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+    }
+  }
+  return null;
+};
+
+const toInlineData = (dataUrl: string): { mimeType: string; data: string } | null => {
+  const match = /^data:(.+);base64,(.+)$/.exec(dataUrl);
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
+};
 
 const toWord = (value: string): string => value.replace(/[^A-Za-z]/g, "").toUpperCase();
 
@@ -649,20 +668,267 @@ Hard constraints:
       },
     });
 
-    // Iterate parts to find the image
-    const parts = response.candidates?.[0]?.content?.parts;
-    if (parts) {
-      for (const part of parts) {
-        if (part.inlineData && part.inlineData.data) {
-          return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
-        }
-      }
-    }
-    return null;
+    return extractImageDataUrl(response.candidates?.[0]?.content?.parts);
   } catch (error) {
     console.error(`Error generating image for ${article.title}:`, error);
     return null;
   }
+};
+
+type ComicScriptPayload = {
+  title?: string;
+  concept?: string;
+  recap?: string;
+  summary?: string;
+  panels?: Array<{
+    panel?: number;
+    scene?: string;
+    dialogue?: string;
+  }>;
+};
+
+const sanitizeComicPanels = (panels: ComicScriptPayload["panels"]): ComicPanel[] => {
+  if (!Array.isArray(panels)) return [];
+
+  const next = panels
+    .map((panel, index) => {
+      const scene = panel.scene?.replace(/\s+/g, " ").trim();
+      const dialogue = panel.dialogue?.replace(/\s+/g, " ").trim() || "";
+      return {
+        panel: Number.isFinite(panel.panel) ? Number(panel.panel) : index + 1,
+        scene: scene || "",
+        dialogue,
+      };
+    })
+    .filter((panel) => Boolean(panel.scene))
+    .slice(0, 4);
+
+  if (next.length === 0) return [];
+  return next.map((panel, index) => ({ ...panel, panel: index + 1 }));
+};
+
+const generateComicImage = async (
+  preferences: EditionPreferences,
+  comic: Omit<ComicStripData, "imageUrl">
+): Promise<string | null> => {
+  try {
+    const referenceInlineData = preferences.comicCharacterImageDataUrl
+      ? toInlineData(preferences.comicCharacterImageDataUrl)
+      : null;
+
+    const panelsText = comic.panels
+      .map((panel) => `Panel ${panel.panel}: ${panel.scene} Dialogue mood: ${panel.dialogue || "No visible dialogue."}`)
+      .join("\n");
+
+    const prompt = `
+Create one 4-panel educational comic strip illustration.
+
+Character profile:
+- Name: ${preferences.comicCharacterName}
+- Animal: ${preferences.comicCharacterAnimal}
+- Design brief: ${preferences.comicCharacterDesignPrompt}
+- Learning goal: ${preferences.learningGoal || "General curiosity and practical understanding."}
+
+Story direction:
+- Title: ${comic.title}
+- Core concept being taught: ${comic.concept}
+- Continuity recap: ${comic.recap}
+- Panels:
+${panelsText}
+
+Visual direction:
+- Keep the character appearance highly consistent across all four panels.
+- Make panel 1 visibly reference the recap beat.
+- Keep the layout clearly divided into four panels.
+- Use expressive poses and cinematic storytelling.
+- Vintage newspaper comic ink style, warm paper texture.
+- Include readable comic text inside the strip:
+  - a short title header
+  - brief panel captions
+  - short speech-bubble dialogue lines
+
+Hard constraints:
+- No logos or watermarks.
+- Do not include modern UI elements.
+    `.trim();
+
+    const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [{ text: prompt }];
+    if (referenceInlineData) {
+      parts.push({ inlineData: referenceInlineData });
+    }
+
+    const response = await ai.models.generateContent({
+      model: COMIC_IMAGE_MODEL,
+      contents: {
+        parts,
+      },
+      config: {
+        responseModalities: [Modality.IMAGE],
+        imageConfig: { aspectRatio: "3:4" },
+      },
+    });
+
+    return extractImageDataUrl(response.candidates?.[0]?.content?.parts);
+  } catch (error) {
+    console.error("Error generating comic strip image:", error);
+    return null;
+  }
+};
+
+export const generateComicCharacterDesignImage = async (
+  characterName: string,
+  characterAnimal: string,
+  designPrompt: string
+): Promise<string | null> => {
+  try {
+    const safeName = characterName.replace(/\s+/g, " ").trim() || "Milo";
+    const safeAnimal = characterAnimal.replace(/\s+/g, " ").trim() || "Otter";
+    const safeDesign = designPrompt.replace(/\s+/g, " ").trim() || "Curious and friendly";
+
+    const prompt = `
+Create a single character design portrait for a recurring newspaper comic.
+
+Character:
+- Name: ${safeName}
+- Animal: ${safeAnimal}
+- Personality/style: ${safeDesign}
+
+Visual direction:
+- Full-body character visible clearly.
+- Neutral studio-style background.
+- Clean silhouette and readable outfit/accessories.
+- Vintage newspaper illustration style with inked linework.
+
+Hard constraints:
+- No text, letters, speech bubbles, logos, or watermarks.
+    `.trim();
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash-image",
+      contents: { parts: [{ text: prompt }] },
+      config: {
+        responseModalities: [Modality.IMAGE],
+        imageConfig: { aspectRatio: "1:1" },
+      },
+    });
+
+    return extractImageDataUrl(response.candidates?.[0]?.content?.parts);
+  } catch (error) {
+    console.error("Error generating comic character design image:", error);
+    return null;
+  }
+};
+
+export const generateComicStrip = async (
+  preferences: EditionPreferences,
+  previousSummaries: string[]
+): Promise<ComicStripData> => {
+  const preferredLanguage = preferences.preferredLanguage.trim() || "English";
+  const topics = preferences.topicsOfInterest.filter(Boolean);
+  const learningGoal = preferences.learningGoal.trim();
+  const topicLine = topics.length
+    ? `Teach one concept connected to these interests: ${topics.join(", ")}.`
+    : "Teach one broadly useful science, history, or critical-thinking concept.";
+  const learningGoalLine = learningGoal
+    ? `Today's lesson must directly satisfy this learning goal: ${learningGoal}.`
+    : "Choose one practical learning objective for today.";
+  const recentSummaries = previousSummaries.slice(-4);
+  const hasHistory = recentSummaries.length > 0;
+  const historyBlock = hasHistory
+    ? recentSummaries.map((summary, index) => `${index + 1}. ${summary}`).join("\n")
+    : "No prior episodes.";
+
+  const response = await ai.models.generateContent({
+    model: COMIC_SCRIPT_MODEL,
+    contents: `
+Write the next daily episode of a recurring educational comic strip.
+Return JSON only.
+
+Language:
+- Write all fields in ${preferredLanguage}.
+
+Character:
+- Name: ${preferences.comicCharacterName}
+- Animal: ${preferences.comicCharacterAnimal}
+- Design cues: ${preferences.comicCharacterDesignPrompt}
+
+Continuity memory from recent episodes:
+${historyBlock}
+
+Requirements:
+- ${learningGoalLine}
+- ${topicLine}
+- This comic is NOT about world news. Do not reference current events.
+- Output a recap sentence that summarizes the previous episode.
+- If continuity exists, recap must explicitly reference the latest summary.
+- Keep the story beginner-friendly and educational.
+- Provide exactly 4 panels.
+- Keep text concise and vivid.
+- The recap and panel text should make continuity obvious to a first-time reader.
+
+Return:
+{
+  "title": string,
+  "concept": string,
+  "recap": string,
+  "summary": string,
+  "panels": [
+    { "panel": 1, "scene": string, "dialogue": string },
+    { "panel": 2, "scene": string, "dialogue": string },
+    { "panel": 3, "scene": string, "dialogue": string },
+    { "panel": 4, "scene": string, "dialogue": string }
+  ]
+}
+    `.trim(),
+    config: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          concept: { type: Type.STRING },
+          recap: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          panels: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                panel: { type: Type.NUMBER },
+                scene: { type: Type.STRING },
+                dialogue: { type: Type.STRING },
+              },
+              required: ["panel", "scene", "dialogue"],
+            },
+          },
+        },
+        required: ["title", "concept", "recap", "summary", "panels"],
+      },
+      temperature: 0.7,
+    },
+  });
+
+  const payload = JSON.parse(response.text || "{}") as ComicScriptPayload;
+  const panels = sanitizeComicPanels(payload.panels);
+
+  const baseComic: Omit<ComicStripData, "imageUrl"> = {
+    title: payload.title?.replace(/\s+/g, " ").trim() || "Daily Learning Strip",
+    concept: payload.concept?.replace(/\s+/g, " ").trim() || "Curiosity and learning",
+    recap: payload.recap?.replace(/\s+/g, " ").trim() || (hasHistory ? recentSummaries[recentSummaries.length - 1] : "First episode."),
+    summary: payload.summary?.replace(/\s+/g, " ").trim() || "A new lesson was learned together.",
+    panels:
+      panels.length === 4
+        ? panels
+        : [
+            { panel: 1, scene: "The hero remembers yesterday's lesson.", dialogue: "Let's build from what we learned." },
+            { panel: 2, scene: "A new idea is introduced with a simple example.", dialogue: "Here is today's concept in action." },
+            { panel: 3, scene: "A challenge appears and gets solved step by step.", dialogue: "Break it down and test each piece." },
+            { panel: 4, scene: "The character summarizes the lesson for tomorrow.", dialogue: "Now we can continue this tomorrow." },
+          ],
+  };
+
+  const imageUrl = await generateComicImage(preferences, baseComic);
+  return { ...baseComic, imageUrl };
 };
 
 /**

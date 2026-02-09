@@ -1,10 +1,13 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Article, CrosswordData } from '../types';
+import { Article, ComicStripData, CrosswordData } from '../types';
+import { ComicStripPage } from './ComicStripPage';
 import { CrosswordPage } from './CrosswordPage';
 
 interface NewspaperProps {
   articles: Article[];
   crosswordData: CrosswordData | null;
+  comicData: ComicStripData | null;
+  comicCharacterName: string;
   zoomLevel?: number;
   onArticleSelectionChange?: (text: string) => void;
 }
@@ -66,7 +69,7 @@ const usePageFit = (fitKey: string, minScale: number = DEFAULT_MIN_PAGE_SCALE) =
   return { containerRef, contentRef, fitStyle };
 };
 
-export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, zoomLevel = 1, onArticleSelectionChange }) => {
+export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, comicData, comicCharacterName, zoomLevel = 1, onArticleSelectionChange }) => {
   const [currentPage, setCurrentPage] = useState(0);
   const clampedZoom = Math.min(1.4, Math.max(0.7, zoomLevel));
 
@@ -74,9 +77,10 @@ export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, z
   // Page 0: Cover
   // Page 1: Intro
   // Page 2..N+1: Articles (N = articles.length)
-  // Page N+2: Crossword
-  // Page N+3: Back Cover
-  const totalPages = 2 + articles.length + 2; 
+  // Page N+2: Comic Strip
+  // Page N+3: Crossword
+  // Page N+4: Back Cover
+  const totalPages = 2 + articles.length + 3; 
   // Total sheets = ceil(Total Pages / 2)
   // Example: 5 articles -> 9 content pages -> 5 sheets.
   const totalSheets = Math.ceil(totalPages / 2);
@@ -129,6 +133,8 @@ export const Newspaper: React.FC<NewspaperProps> = ({ articles, crosswordData, z
                 index={index} 
                 currentPage={currentPage} 
                 articles={articles}
+                comicData={comicData}
+                comicCharacterName={comicCharacterName}
                 crosswordData={crosswordData}
                 totalSheets={totalSheets}
                 onArticleSelectionChange={onArticleSelectionChange}
@@ -144,12 +150,14 @@ interface SheetProps {
     index: number;
     currentPage: number;
     articles: Article[];
+    comicData: ComicStripData | null;
+    comicCharacterName: string;
     crosswordData: CrosswordData | null;
     totalSheets: number;
     onArticleSelectionChange?: (text: string) => void;
 }
 
-const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordData, totalSheets, onArticleSelectionChange }) => {
+const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, comicData, comicCharacterName, crosswordData, totalSheets, onArticleSelectionChange }) => {
     const isFlipped = index < currentPage;
     
     // Z-Index calculations
@@ -172,7 +180,7 @@ const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordDa
 
     const renderPageContent = (pageIndex: number) => {
         if (pageIndex === 0) return <CoverPage />;
-        if (pageIndex === 1) return <IntroPage articles={articles} />;
+        if (pageIndex === 1) return <IntroPage articles={articles} comicCharacterName={comicCharacterName} />;
         
         // Articles start at index 2
         const artIndex = pageIndex - 2;
@@ -186,8 +194,20 @@ const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordDa
             );
         }
         
-        // Crossword is after last article
+        // Comic strip is after last article
         if (artIndex === articles.length) {
+            return comicData ? (
+                <ComicStripPage data={comicData} />
+            ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-stone-100">
+                    <div className="w-8 h-8 border-4 border-stone-400 border-t-stone-800 rounded-full animate-spin mb-4"></div>
+                    <span className="font-serif italic text-stone-500">Inking Daily Comic...</span>
+                </div>
+            );
+        }
+
+        // Crossword follows comic strip
+        if (artIndex === articles.length + 1) {
             return crosswordData ? (
                 <CrosswordPage data={crosswordData} /> 
             ) : (
@@ -199,7 +219,7 @@ const Sheet: React.FC<SheetProps> = ({ index, currentPage, articles, crosswordDa
         }
 
         // Back Cover
-        if (artIndex === articles.length + 1) {
+        if (artIndex === articles.length + 2) {
             return <BackCoverPage />;
         }
 
@@ -255,7 +275,7 @@ const CoverPage = () => (
     </div>
 );
 
-const IntroPage: React.FC<{articles: Article[]}> = ({ articles }) => {
+const IntroPage: React.FC<{articles: Article[]; comicCharacterName: string}> = ({ articles, comicCharacterName }) => {
     const fitKey = useMemo(
         () => articles.map((article, index) => `${index}:${article.category}:${article.title}`).join('|'),
         [articles]
@@ -287,8 +307,17 @@ const IntroPage: React.FC<{articles: Article[]}> = ({ articles }) => {
                     ))}
                     <li className="border-b border-stone-300 pb-2">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">Fun & Games</span>
+                            <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">Comics</span>
                             <span className="text-[10px] text-stone-500 italic">Pg {articles.length + 2}</span>
+                        </div>
+                        <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900">
+                            {`${comicCharacterName || "Character"}'s Thoughts`}
+                        </p>
+                    </li>
+                    <li className="border-b border-stone-300 pb-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[10px] text-stone-500 uppercase tracking-wide">Fun & Games</span>
+                            <span className="text-[10px] text-stone-500 italic">Pg {articles.length + 3}</span>
                         </div>
                         <p className="font-serif text-[13px] leading-tight font-semibold text-stone-900">Sunday Mini Crossword</p>
                     </li>

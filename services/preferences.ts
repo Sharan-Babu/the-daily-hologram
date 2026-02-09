@@ -7,6 +7,11 @@ export const DEFAULT_EDITION_PREFERENCES: EditionPreferences = {
   placeOfInterest: "",
   topicsOfInterest: [],
   preferredLanguage: "English",
+  learningGoal: "",
+  comicCharacterName: "Milo",
+  comicCharacterAnimal: "Otter",
+  comicCharacterDesignPrompt: "Curious newspaper detective with a satchel and warm smile.",
+  comicCharacterImageDataUrl: undefined,
 };
 
 const sanitizeTopic = (value: string): string => value.replace(/\s+/g, " ").trim();
@@ -14,14 +19,26 @@ const sanitizeTopic = (value: string): string => value.replace(/\s+/g, " ").trim
 export const normalizeEditionPreferences = (value: Partial<EditionPreferences> | null | undefined): EditionPreferences => {
   const placeOfInterest = (value?.placeOfInterest || "").replace(/\s+/g, " ").trim();
   const preferredLanguage = (value?.preferredLanguage || "").replace(/\s+/g, " ").trim() || DEFAULT_EDITION_PREFERENCES.preferredLanguage;
+  const learningGoal = (value?.learningGoal || "").replace(/\s+/g, " ").trim();
   const topicsOfInterest = Array.isArray(value?.topicsOfInterest)
     ? value!.topicsOfInterest.map(sanitizeTopic).filter(Boolean).slice(0, MAX_TOPICS)
     : [];
+  const comicCharacterName = (value?.comicCharacterName || "").replace(/\s+/g, " ").trim() || DEFAULT_EDITION_PREFERENCES.comicCharacterName;
+  const comicCharacterAnimal = (value?.comicCharacterAnimal || "").replace(/\s+/g, " ").trim() || DEFAULT_EDITION_PREFERENCES.comicCharacterAnimal;
+  const comicCharacterDesignPrompt = (value?.comicCharacterDesignPrompt || "").replace(/\s+/g, " ").trim() || DEFAULT_EDITION_PREFERENCES.comicCharacterDesignPrompt;
+  const comicCharacterImageDataUrl = typeof value?.comicCharacterImageDataUrl === "string" && value.comicCharacterImageDataUrl.startsWith("data:image/")
+    ? value.comicCharacterImageDataUrl
+    : undefined;
 
   return {
     placeOfInterest,
     topicsOfInterest: Array.from(new Set(topicsOfInterest)),
     preferredLanguage,
+    learningGoal,
+    comicCharacterName,
+    comicCharacterAnimal,
+    comicCharacterDesignPrompt,
+    comicCharacterImageDataUrl,
   };
 };
 
@@ -69,5 +86,18 @@ export const saveEditionPreferences = (preferences: EditionPreferences): void =>
 
 export const editionPreferencesRequestKey = (preferences: EditionPreferences): string => {
   const normalized = normalizeEditionPreferences(preferences);
-  return JSON.stringify(normalized);
+  const imageFingerprint = normalized.comicCharacterImageDataUrl
+    ? `${normalized.comicCharacterImageDataUrl.length}:${normalized.comicCharacterImageDataUrl.slice(0, 40)}`
+    : "";
+
+  return JSON.stringify({
+    placeOfInterest: normalized.placeOfInterest,
+    topicsOfInterest: normalized.topicsOfInterest,
+    preferredLanguage: normalized.preferredLanguage,
+    learningGoal: normalized.learningGoal,
+    comicCharacterName: normalized.comicCharacterName,
+    comicCharacterAnimal: normalized.comicCharacterAnimal,
+    comicCharacterDesignPrompt: normalized.comicCharacterDesignPrompt,
+    comicCharacterImageFingerprint: imageFingerprint,
+  });
 };

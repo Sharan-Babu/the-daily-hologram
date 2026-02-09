@@ -5,20 +5,27 @@
 The Daily Hologram is a 3D newspaper-style React app that generates each edition with Gemini:
 - 5 mandatory global discovery stories (grounded with Google Search)
 - Optional personalized add-on stories based on user inputs
+- A continuity comic strip page with persistent character memory
 - AI-generated editorial images
 - A daily mini crossword
 - A live voice companion for discussing current stories
 
 ## What Is Implemented
 
-### 1) Pre-generation edition setup (new)
-- The app now opens with an edition setup screen before generation starts.
+### 1) Pre-generation edition setup
+- The app opens with an edition setup screen before generation starts.
 - User can provide:
   - Place of interest
   - Topics of interest
   - Preferred language
-- Inputs are saved to browser localStorage and reused in future sessions.
-- Users can edit settings later using the in-app **Edition Settings** button and regenerate.
+  - Learning goal (single goal used for comic lesson direction)
+  - Comic character name
+  - Comic character animal type
+  - Comic character design brief
+- Setup includes a **Generate Character Image** action:
+  - Generates a reference design image for the comic character.
+  - Saves that image in browser localStorage for future consistency.
+- Users can edit settings anytime using the in-app **Edition Settings** button and regenerate.
 
 ### 2) AI news edition generation (global + personalized)
 - Always fetches 5 diverse global stories first (discovery-first philosophy preserved).
@@ -26,15 +33,29 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
   - 1 place-based story
   - 1 topic-based story
 - Uses structured JSON output for stable rendering.
-- Initial loading is unblocked as soon as news is ready (crossword is non-blocking).
+- Initial loading is unblocked as soon as news is ready (crossword/comic are non-blocking).
 
-### 3) AI image generation
+### 3) Continuity comic strip generation (new)
+- Dedicated daily comic strip page is generated every edition.
+- Two-step pipeline:
+  1. **Text script generation** with Gemini Pro model (no web search tools)
+     - Generates title, concept, recap, panel script, and continuity summary.
+     - Uses the setup `learning goal` as the primary teaching target for the episode.
+     - Uses past local summaries to maintain ongoing storyline.
+     - Explicitly recaps the latest prior episode for continuity.
+  2. **Comic image generation** with Gemini Flash Image model
+     - Uses the stored character design image as reference input when available.
+     - Generates a 4-panel comic-style visual with character consistency focus and embedded comic text content.
+- A per-character summary history is persisted in browser storage and appended after each successful run.
+- If comic generation fails, a deterministic fallback comic is rendered so the page never blocks indefinitely.
+
+### 4) AI image generation for articles
 - Generates one newspaper-style image per story.
 - Uses 16:9 output framing for article-page fit and visual consistency.
 - Images are loaded lazily after text appears.
 - Image requests are deduped to avoid duplicate dev-mode calls.
 
-### 4) Crossword generation (latest architecture)
+### 5) Crossword generation (latest architecture)
 - Gemini is used only to generate `answer + clue` entry candidates.
 - The crossword grid construction is done locally in TypeScript:
   - 5x5 grid
@@ -44,26 +65,25 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 - Final fallback is a static crossword.
 - Timeout guards ensure crossword generation always resolves (no indefinite puzzle spinner).
 
-### 5) 3D flipbook newspaper UI
+### 6) 3D flipbook newspaper UI
 - Pages are rendered as front/back sheet faces with 3D transforms.
 - Includes pagination, flip animations, and z-index transition control.
-- Bottom-left zoom controls allow users to resize the newspaper between 70% and 140%,
-  with centered scaling and one-click reset to 100%.
+- Bottom-left zoom controls allow users to resize the newspaper between 70% and 140%, with centered scaling and one-click reset to 100%.
 - Personalized stories are visually labeled in article headers and Top Stories listing.
+- Comic strip is included as a dedicated page before the crossword page.
+- The index listing labels the comic entry as `{character name}'s Thoughts`.
 
-### 6) Overflow-safe page layout
+### 7) Overflow-safe page layout
 - Top Stories page uses compact two-column layout + automatic fit scaling.
-- Article pages use adaptive compact mode, balanced two-column text flow for long summaries,
-  and dynamic scaling for very long stories.
+- Article pages use adaptive compact mode, balanced two-column text flow for long summaries, and dynamic scaling for very long stories.
 - Content is fitted to the page instead of relying on scrolling.
 - Cover metadata row spacing is adjusted for better readability.
 
-### 7) Live voice companion
+### 8) Live voice companion
 - Uses Gemini Live API for real-time audio conversation.
 - Session is initialized with current edition article context.
 - Google Search tool is enabled in Live config.
-- Article text can be selected in-page and is injected as per-turn context during speech,
-  so users can "point to" text and ask follow-up questions naturally.
+- Article text can be selected in-page and is injected as per-turn context during speech, so users can "point to" text and ask follow-up questions naturally.
 
 ## Tech Stack
 
@@ -74,7 +94,9 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 
 Models currently used:
 - News text and crossword entry generation: `gemini-3-flash-preview`
-- Article images: `gemini-2.5-flash-image`
+- Comic script text: `gemini-3-flash-preview`
+- Article images and character design images: `gemini-2.5-flash-image`
+- Comic strip image generation: `gemini-3-pro-image-preview`
 - Live audio: `gemini-2.5-flash-native-audio-preview-12-2025`
 
 ## Project Structure
@@ -89,38 +111,37 @@ Models currently used:
 ├── components/
 │   ├── EditionSetup.tsx
 │   ├── Newspaper.tsx
+│   ├── ComicStripPage.tsx
 │   ├── CrosswordPage.tsx
 │   └── LiveCompanion.tsx
 └── services/
     ├── gemini.ts
     ├── preferences.ts
+    ├── comicMemory.ts
     └── liveClient.ts
 ```
 
 ## Runtime Flow
 
 1. App opens edition setup and loads saved preferences from localStorage.
-2. User confirms/edits place, topics, and preferred language.
+2. User confirms/edits place, topics, preferred language, learning goal, and comic character settings.
 3. App fetches 5 global stories + optional personalized stories.
 4. News is rendered immediately.
 5. Crossword is generated in the background and rendered when ready.
-6. Article images are loaded in the background with request deduping.
-7. User can select text in article pages; selected text is stored as conversation focus.
-8. Live companion streams mic audio and receives model audio, with selected-text focus injected per speech turn.
-9. User can zoom newspaper size using bottom-left `- / % / +` controls without affecting companion positioning.
+6. Continuity comic strip (text + image) is generated in the background and rendered when ready.
+7. Article images are loaded in the background with request deduping.
+8. Comic continuity summary is appended to browser memory after successful generation.
+9. User can select text in article pages; selected text is stored as conversation focus.
+10. Live companion streams mic audio and receives model audio, with selected-text focus injected per speech turn.
+11. User can zoom newspaper size using bottom-left `- / % / +` controls without affecting companion positioning.
 
 ## Reliability Guards
 
 - Initial news fetch has a timeout + retry path in the UI.
 - Crossword generation has request-level timeout guards and deterministic local fallback logic.
+- Comic generation has deterministic fallback content so the comic page always resolves.
 - Shared promises and run-id checks prevent stale async responses from overwriting active state.
-- News/crossword/image request caches are keyed by active edition preferences to avoid stale mixing between different personalized runs.
-
-## Planned (Not Yet Implemented)
-
-- **Daily comic strip continuity page**
-  - A recurring character/storyline that evolves across editions.
-  - Prior strip context will be persisted and fed into generation for continuity.
+- News/crossword/comic/image request caches are keyed by active edition preferences to avoid stale mixing between different personalized runs.
 
 ## Setup
 
@@ -160,3 +181,4 @@ npm run preview
 - In React Strict Mode, effects can run twice in development. The app includes request lifecycle guards and shared promises to prevent stale-overwrite bugs.
 - Initial news fetch includes a timeout guard to prevent indefinite loading.
 - Crossword relevance depends on current story vocabulary quality; local grid construction is deterministic over provided entry candidates.
+- Comic continuity memory is browser-local and tied to the active character profile.

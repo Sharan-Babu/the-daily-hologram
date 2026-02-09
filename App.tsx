@@ -2,14 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Newspaper } from "./components/Newspaper";
 import { LiveCompanion } from "./components/LiveCompanion";
 import { EditionSetup } from "./components/EditionSetup";
-import { fetchNews, generateArticleImage, generateCrossword } from "./services/gemini";
+import { fetchNews, generateArticleImage, generateComicStrip, generateCrossword } from "./services/gemini";
+import { appendComicHistory, loadComicSummaries } from "./services/comicMemory";
 import {
   editionPreferencesRequestKey,
   loadEditionPreferences,
   normalizeEditionPreferences,
   saveEditionPreferences,
 } from "./services/preferences";
-import { Article, CrosswordData, EditionPreferences } from "./types";
+import { Article, ComicStripData, CrosswordData, EditionPreferences } from "./types";
 
 type InitialLoadData = {
   newsArticles: Article[];
@@ -18,10 +19,24 @@ type InitialLoadData = {
 const articleImagePromiseCache = new Map<string, Promise<string | null>>();
 const initialLoadPromiseCache = new Map<string, Promise<InitialLoadData>>();
 const crosswordPromiseCache = new Map<string, Promise<CrosswordData>>();
+const comicPromiseCache = new Map<string, Promise<ComicStripData>>();
 const INITIAL_NEWS_TIMEOUT_MS = 90000;
 const NEWSPAPER_ZOOM_STEP = 0.1;
 const NEWSPAPER_ZOOM_MIN = 0.7;
 const NEWSPAPER_ZOOM_MAX = 1.4;
+const FALLBACK_COMIC: ComicStripData = {
+  title: "The Daily Learning Strip",
+  concept: "Stay curious",
+  recap: "Yesterday, our hero promised to keep learning one step at a time.",
+  summary: "The comic fallback encourages steady curiosity and consistent learning habits.",
+  panels: [
+    { panel: 1, scene: "The character opens a notebook and greets the reader.", dialogue: "Let us learn one new thing today." },
+    { panel: 2, scene: "A tiny puzzle appears and gets broken into smaller steps.", dialogue: "Small steps make big ideas easier." },
+    { panel: 3, scene: "The character tests the idea with a simple example.", dialogue: "Try it, observe, and adjust." },
+    { panel: 4, scene: "The character closes the notebook with confidence.", dialogue: "We continue this adventure tomorrow." },
+  ],
+  imageUrl: null,
+};
 
 const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -38,6 +53,7 @@ const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: st
 const clearRequestCaches = (): void => {
   initialLoadPromiseCache.clear();
   crosswordPromiseCache.clear();
+  comicPromiseCache.clear();
   articleImagePromiseCache.clear();
 };
 
@@ -76,6 +92,32 @@ const getCrosswordData = (requestKey: string, newsArticles: Article[]): Promise<
   return requestPromise;
 };
 
+const getComicData = (
+  requestKey: string,
+  preferences: EditionPreferences
+): Promise<ComicStripData> => {
+  const cachedPromise = comicPromiseCache.get(requestKey);
+  if (cachedPromise) return cachedPromise;
+
+  const previousSummaries = loadComicSummaries(preferences, 5);
+  const requestPromise = generateComicStrip(preferences, previousSummaries)
+    .then((comicData) => {
+      appendComicHistory(preferences, {
+        title: comicData.title,
+        concept: comicData.concept,
+        summary: comicData.summary,
+      });
+      return comicData;
+    })
+    .catch((error) => {
+      comicPromiseCache.delete(requestKey);
+      throw error;
+    });
+
+  comicPromiseCache.set(requestKey, requestPromise);
+  return requestPromise;
+};
+
 const getArticleImage = (requestKey: string, article: Article): Promise<string | null> => {
   const key = `${requestKey}::${article.title}::${article.summary}`;
   const cachedPromise = articleImagePromiseCache.get(key);
@@ -94,6 +136,7 @@ function App() {
   const [isSetupOpen, setIsSetupOpen] = useState(true);
   const [articles, setArticles] = useState<Article[]>([]);
   const [crossword, setCrossword] = useState<CrosswordData | null>(null);
+  const [comic, setComic] = useState<ComicStripData | null>(null);
   const [selectedArticleText, setSelectedArticleText] = useState("");
   const [newspaperZoom, setNewspaperZoom] = useState(1);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -118,6 +161,7 @@ function App() {
     const init = async () => {
       setLoading(true);
       setCrossword(null);
+      setComic(null);
 
       try {
         const { newsArticles } = await getInitialLoadData(requestKey, activeEditionPreferences);
@@ -136,6 +180,17 @@ function App() {
           .catch((err) => {
             if (!isCurrentRun()) return;
             console.error("Crossword generation failed:", err);
+          });
+
+        getComicData(requestKey, activeEditionPreferences)
+          .then((comicData) => {
+            if (!isCurrentRun()) return;
+            setComic(comicData);
+          })
+          .catch((err) => {
+            if (!isCurrentRun()) return;
+            console.error("Comic generation failed:", err);
+            setComic(FALLBACK_COMIC);
           });
 
         for (let i = 0; i < newsArticles.length; i++) {
@@ -179,6 +234,7 @@ function App() {
         setArticles([]);
         setSelectedArticleText("");
         setCrossword(null);
+        setComic(null);
         setLoadError("Could not load the latest news right now.");
         setLoading(false);
       }
@@ -218,7 +274,7 @@ function App() {
       <div className="w-full h-screen bg-stone-900 flex flex-col items-center justify-center text-stone-200">
         <div className="w-16 h-16 border-4 border-stone-600 border-t-stone-300 rounded-full animate-spin mb-4"></div>
         <h2 className="text-2xl font-serif tracking-widest uppercase">Printing the News...</h2>
-        <p className="text-stone-500 mt-2 font-mono text-sm">Querying Gemini • Searching Globe • Sketching Images</p>
+        <p className="text-stone-500 mt-2 font-mono text-sm">Querying Gemini • Searching Globe • Inking Comics • Sketching Images</p>
       </div>
     );
   }
@@ -257,6 +313,8 @@ function App() {
         <Newspaper
           articles={articles}
           crosswordData={crossword}
+          comicData={comic}
+          comicCharacterName={activeEditionPreferences?.comicCharacterName || preferences.comicCharacterName}
           zoomLevel={newspaperZoom}
           onArticleSelectionChange={setSelectedArticleText}
         />

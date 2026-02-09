@@ -17,6 +17,26 @@ export interface EditionPreferences {
   placeOfInterest: string;
   topicsOfInterest: string[];
   preferredLanguage: string;
+  learningGoal: string;
+  comicCharacterName: string;
+  comicCharacterAnimal: string;
+  comicCharacterDesignPrompt: string;
+  comicCharacterImageDataUrl?: string;
+}
+
+export interface ComicPanel {
+  panel: number;
+  scene: string;
+  dialogue: string;
+}
+
+export interface ComicStripData {
+  title: string;
+  concept: string;
+  recap: string;
+  summary: string;
+  panels: ComicPanel[];
+  imageUrl: string | null;
 }
 
 export enum PageState {
