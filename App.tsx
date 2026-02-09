@@ -24,6 +24,13 @@ const INITIAL_NEWS_TIMEOUT_MS = 90000;
 const NEWSPAPER_ZOOM_STEP = 0.1;
 const NEWSPAPER_ZOOM_MIN = 0.7;
 const NEWSPAPER_ZOOM_MAX = 1.4;
+const LOADING_STAGES = [
+  "Scanning global wires",
+  "Shaping personalized pages",
+  "Drafting the continuity comic",
+  "Composing the daily crossword",
+  "Developing editorial visuals",
+];
 const FALLBACK_COMIC: ComicStripData = {
   title: "The Daily Learning Strip",
   concept: "Stay curious",
@@ -142,6 +149,7 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadingStageIndex, setLoadingStageIndex] = useState(0);
   const activeRunIdRef = useRef(0);
 
   const requestKey = useMemo(
@@ -247,6 +255,15 @@ function App() {
     };
   }, [activeEditionPreferences, requestKey, reloadToken]);
 
+  useEffect(() => {
+    if (!loading) return;
+    setLoadingStageIndex(0);
+    const timerId = window.setInterval(() => {
+      setLoadingStageIndex((prev) => (prev + 1) % LOADING_STAGES.length);
+    }, 1300);
+    return () => window.clearInterval(timerId);
+  }, [loading]);
+
   const handleGenerateEdition = (nextPreferences: EditionPreferences) => {
     const normalized = normalizeEditionPreferences(nextPreferences);
     saveEditionPreferences(normalized);
@@ -276,10 +293,62 @@ function App() {
 
   if (loading) {
     return (
-      <div className="w-full h-screen bg-stone-900 flex flex-col items-center justify-center text-stone-200">
-        <div className="w-16 h-16 border-4 border-stone-600 border-t-stone-300 rounded-full animate-spin mb-4"></div>
-        <h2 className="text-2xl font-serif tracking-widest uppercase">Printing the News...</h2>
-        <p className="text-stone-500 mt-2 font-mono text-sm">Querying Gemini • Searching Globe • Inking Comics • Sketching Images</p>
+      <div className="w-full h-screen bg-stone-900 text-stone-200 relative overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(120,113,108,0.25),_rgba(24,24,27,0.98)_58%)]" />
+        <div className="absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] [background-size:22px_22px]" />
+
+        <div className="relative z-10 w-full h-full flex items-center justify-center px-6">
+          <div className="w-full max-w-3xl rounded-2xl border border-stone-600/80 bg-stone-900/80 shadow-[0_24px_80px_rgba(0,0,0,0.6)] p-7 md:p-8">
+            <div className="text-[11px] uppercase tracking-[0.2em] text-stone-400 mb-3">Press Room</div>
+            <h2 className="text-3xl md:text-4xl font-serif font-black tracking-tight text-stone-100">
+              Printing Today&apos;s Edition
+            </h2>
+            <p className="mt-2 text-stone-400 text-sm md:text-base">
+              Hold tight while we assemble your paper from live signals, custom preferences, and fresh visuals.
+            </p>
+
+            <div className="mt-6 flex items-end gap-3 h-44">
+              <div className="flex-1 h-full rounded-lg border border-stone-700 bg-stone-800/80 p-3 animate-pulse">
+                <div className="h-3 w-20 rounded bg-stone-600/70 mb-2" />
+                <div className="h-2.5 w-full rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-11/12 rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-9/12 rounded bg-stone-700 mb-3" />
+                <div className="h-16 rounded bg-stone-700/80" />
+              </div>
+              <div className="flex-1 h-[88%] rounded-lg border border-stone-700 bg-stone-800/70 p-3 animate-pulse [animation-delay:180ms]">
+                <div className="h-3 w-24 rounded bg-stone-600/70 mb-2" />
+                <div className="h-2.5 w-full rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-10/12 rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-8/12 rounded bg-stone-700 mb-3" />
+                <div className="h-16 rounded bg-stone-700/80" />
+              </div>
+              <div className="flex-1 h-[76%] rounded-lg border border-stone-700 bg-stone-800/60 p-3 animate-pulse [animation-delay:320ms]">
+                <div className="h-3 w-16 rounded bg-stone-600/70 mb-2" />
+                <div className="h-2.5 w-full rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-9/12 rounded bg-stone-700 mb-2" />
+                <div className="h-2.5 w-7/12 rounded bg-stone-700 mb-3" />
+                <div className="h-16 rounded bg-stone-700/80" />
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-between gap-3 rounded-lg border border-stone-700 bg-stone-800/60 px-4 py-3">
+              <div>
+                <div className="text-[11px] uppercase tracking-[0.14em] text-stone-400">Current Step</div>
+                <div className="text-stone-100 font-semibold">{LOADING_STAGES[loadingStageIndex]}</div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {LOADING_STAGES.map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-2.5 w-2.5 rounded-full transition-all ${
+                      idx === loadingStageIndex ? "bg-stone-200 scale-110" : "bg-stone-600"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
