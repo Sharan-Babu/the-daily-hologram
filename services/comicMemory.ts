@@ -104,3 +104,25 @@ export const loadComicSummaries = (preferences: EditionPreferences, limit = 5): 
     .slice(-Math.max(1, limit))
     .map((entry) => entry.summary);
 };
+
+export const replaceComicHistory = (
+  preferences: EditionPreferences,
+  entries: ComicHistoryEntry[]
+): void => {
+  const store = loadStore();
+  const key = buildCharacterKey(preferences);
+
+  const normalized = entries
+    .filter((entry) => entry && typeof entry.summary === "string")
+    .map((entry) => ({
+      timestamp: typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString(),
+      title: safeTrim(entry.title || ""),
+      concept: safeTrim(entry.concept || ""),
+      summary: safeTrim(entry.summary || ""),
+    }))
+    .filter((entry) => Boolean(entry.summary))
+    .slice(-MAX_HISTORY);
+
+  store.byCharacterKey[key] = normalized;
+  saveStore(store);
+};

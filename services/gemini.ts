@@ -1,5 +1,6 @@
 import { GoogleGenAI, Modality, Type } from "@google/genai";
 import { Article, ComicPanel, ComicStripData, CrosswordData, EditionPreferences } from "../types";
+import { DEFAULT_EDITION_PREFERENCES } from "./preferences";
 
 // Initialize Gemini Client
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -9,6 +10,7 @@ const CROSSWORD_LLM_TIMEOUT_MS = 20000;
 const CROSSWORD_TOTAL_TIMEOUT_MS = 26000;
 const COMIC_SCRIPT_MODEL = "gemini-3-flash-preview";
 const COMIC_IMAGE_MODEL = "gemini-3-pro-image-preview";
+const DEFAULT_COMIC_REFERENCE_IMAGE_PATH = "/commic_otter.png";
 
 const FALLBACK_CROSSWORD: CrosswordData = {
   grid: ["SPACE", "T#R#O", "AREAS", "R#A#S", "TESTS"],
@@ -78,6 +80,44 @@ const toInlineData = (dataUrl: string): { mimeType: string; data: string } | nul
   const match = /^data:(.+);base64,(.+)$/.exec(dataUrl);
   if (!match) return null;
   return { mimeType: match[1], data: match[2] };
+};
+
+const isDefaultComicCharacterProfile = (preferences: EditionPreferences): boolean => {
+  const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+  return (
+    norm(preferences.comicCharacterName) === norm(DEFAULT_EDITION_PREFERENCES.comicCharacterName) &&
+    norm(preferences.comicCharacterAnimal) === norm(DEFAULT_EDITION_PREFERENCES.comicCharacterAnimal) &&
+    norm(preferences.comicCharacterDesignPrompt) === norm(DEFAULT_EDITION_PREFERENCES.comicCharacterDesignPrompt)
+  );
+};
+
+let defaultComicReferenceImageDataUrlPromise: Promise<string | null> | null = null;
+
+const blobToDataUrl = async (blob: Blob): Promise<string> => {
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Could not read image blob."));
+    reader.readAsDataURL(blob);
+  });
+};
+
+const loadDefaultComicReferenceImageDataUrl = async (): Promise<string | null> => {
+  if (typeof window === "undefined") return null;
+  if (defaultComicReferenceImageDataUrlPromise) return defaultComicReferenceImageDataUrlPromise;
+
+  defaultComicReferenceImageDataUrlPromise = (async () => {
+    try {
+      const response = await fetch(DEFAULT_COMIC_REFERENCE_IMAGE_PATH);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      return await blobToDataUrl(blob);
+    } catch {
+      return null;
+    }
+  })();
+
+  return defaultComicReferenceImageDataUrlPromise;
 };
 
 const toWord = (value: string): string => value.replace(/[^A-Za-z]/g, "").toUpperCase();
@@ -712,9 +752,12 @@ const generateComicImage = async (
   comic: Omit<ComicStripData, "imageUrl">
 ): Promise<string | null> => {
   try {
-    const referenceInlineData = preferences.comicCharacterImageDataUrl
-      ? toInlineData(preferences.comicCharacterImageDataUrl)
-      : null;
+    let referenceImageDataUrl = preferences.comicCharacterImageDataUrl || "";
+    if (!referenceImageDataUrl && isDefaultComicCharacterProfile(preferences)) {
+      referenceImageDataUrl = (await loadDefaultComicReferenceImageDataUrl()) || "";
+    }
+
+    const referenceInlineData = referenceImageDataUrl ? toInlineData(referenceImageDataUrl) : null;
 
     const panelsText = comic.panels
       .map((panel) => `Panel ${panel.panel}: ${panel.scene} Dialogue mood: ${panel.dialogue || "No visible dialogue."}`)
@@ -824,11 +867,7 @@ export const generateComicStrip = async (
   previousSummaries: string[]
 ): Promise<ComicStripData> => {
   const preferredLanguage = preferences.preferredLanguage.trim() || "English";
-  const topics = preferences.topicsOfInterest.filter(Boolean);
   const learningGoal = preferences.learningGoal.trim();
-  const topicLine = topics.length
-    ? `Teach one concept connected to these interests: ${topics.join(", ")}.`
-    : "Teach one broadly useful science, history, or critical-thinking concept.";
   const learningGoalLine = learningGoal
     ? `Today's lesson must directly satisfy this learning goal: ${learningGoal}.`
     : "Choose one practical learning objective for today.";
@@ -857,7 +896,6 @@ ${historyBlock}
 
 Requirements:
 - ${learningGoalLine}
-- ${topicLine}
 - This comic is NOT about world news. Do not reference current events.
 - Output a recap sentence that summarizes the previous episode.
 - If continuity exists, recap must explicitly reference the latest summary.

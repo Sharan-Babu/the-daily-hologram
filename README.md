@@ -25,6 +25,17 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 - Setup includes a **Generate Character Image** action:
   - Generates a reference design image for the comic character.
   - Saves that image in browser localStorage for future consistency.
+- Comic character setup is in a collapsible section to reduce visual clutter.
+- The comic section includes compact continuity-memory controls:
+  - View recent summaries
+  - Edit summary text
+  - Delete summaries
+- Character defaults are auto-applied when fields are left empty:
+  - Name: `Milo`
+  - Animal: `Otter`
+  - Design brief: `Curious newspaper detective with a satchel and warm smile.`
+- Optional default otter image file path:
+  - `/Users/sharanbabu/Desktop/the-daily-hologram/public/commic_otter.png`
 - Users can edit settings anytime using the in-app **Edition Settings** button and regenerate.
 
 ### 2) AI news edition generation (global + personalized)
@@ -38,12 +49,12 @@ The Daily Hologram is a 3D newspaper-style React app that generates each edition
 ### 3) Continuity comic strip generation (new)
 - Dedicated daily comic strip page is generated every edition.
 - Two-step pipeline:
-  1. **Text script generation** with Gemini Pro model (no web search tools)
+  1. **Text script generation** with Gemini Flash model (no web search tools)
      - Generates title, concept, recap, panel script, and continuity summary.
-     - Uses the setup `learning goal` as the primary teaching target for the episode.
+     - Uses the setup `learning goal` as the only content-driving target for the episode.
      - Uses past local summaries to maintain ongoing storyline.
      - Explicitly recaps the latest prior episode for continuity.
-  2. **Comic image generation** with Gemini Flash Image model
+  2. **Comic image generation** with Gemini Pro Image model
      - Uses the stored character design image as reference input when available.
      - Generates a 4-panel comic-style visual with character consistency focus and embedded comic text content.
 - A per-character summary history is persisted in browser storage and appended after each successful run.
